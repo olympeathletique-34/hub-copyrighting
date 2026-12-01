@@ -201,6 +201,16 @@ main{flex:1;min-height:0;overflow:auto}
 @media(max-width:900px){.ggrid{grid-template-columns:1fr}}
 .ggrid label{font-size:13px;color:var(--text)}
 .cnt{font-weight:500;color:var(--text3);font-size:12px;margin-left:6px}
+.cn{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px;box-shadow:var(--shadow)}
+.cn.done{opacity:.6}
+.cn-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cn-h b{font-size:14.5px}
+.cn-t{white-space:pre-wrap;margin-top:6px;font-size:13.5px;overflow-wrap:anywhere}
+.cn-f{font-size:12px;color:var(--text3);margin-top:8px;display:flex;gap:10px;flex-wrap:wrap}
+.cn .ty{font-size:12px;font-weight:600;padding:1px 8px;border-radius:20px;background:var(--surface2);color:var(--text2);white-space:nowrap}
+.cn select{padding:3px 6px;font-size:12px}
+.cst-a-traiter{color:var(--orange)!important}.cst-en-cours{color:var(--blue)!important}.cst-traitee{color:var(--green)!important}.cst-ecartee{color:var(--text3)!important}
+.cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
 .grp{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text3);margin:14px 6px 4px}
 code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--surface2);padding:1px 5px;border-radius:5px}
 .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px}
@@ -215,7 +225,8 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--su
     <button data-v="home">Accueil</button>
     <button data-v="pilot" class="pj">Pilotage</button>
     <button data-v="board" class="pj">Contenus</button>
-    <button data-v="notes" class="pj">Notes</button>
+    <button data-v="carnet" class="pj">Carnet</button>
+    <button data-v="notes" class="pj" title="Notes posées sur les pages et produits">Notes des pages</button>
   </div>
   <div class="sp"></div>
   <span id="savestate"></span>
@@ -254,7 +265,7 @@ const IGNORE = ['hub.json','produits.json','tunnel.json','README.md','.gitkeep']
 const LOOSE_EXT = ['html','htm','pdf','docx','doc','odt','xlsx','xls','ods','pptx','ppt','epub','mp4','mov','webm','m4v','mp3','wav','m4a','ogg','zip'];
 const HUB_INFO = 'Fiches du hub copywriting (hub-copyrighting.vercel.app). Clé = chemin du fichier dans ce dossier projet. Champs : categorie (tunnel | produit | archive | vide = à affecter), nom, type (produits), role (produits), etape (tunnel), ordre, statut (brouillon | a-revoir | valide), resume, pour_qui, promesse, notes ; clé « projet » : étape en cours, objectif, échéance et tâches du projet (géré par le porteur de projet). Les IA peuvent ajouter ou compléter resume / pour_qui / promesse / type ; elles ne suppriment jamais les notes du porteur de projet. Voir 00-hub/FICHES-HUB.md.';
 
-const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null,
+const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null,
   cur: null, curText: null, curBlobUrl: null, mode: 'apercu', mobile: false, dirty: false, ntype: 'changer', nfilter: 'open',
   pending: [], flushTimer: null, flushing: null, showArch: false };
 
@@ -428,13 +439,15 @@ async function openProject(name) {
   const pre = name + '/';
   const blobs = S.tree.filter(e => e.type === 'blob' && e.path.startsWith(pre));
   const has = p => blobs.some(e => e.path === pre + p);
-  await flushGestion();
-  const [hub, lp, lt, gest] = await Promise.all([
+  await flushGestion(); await flushCarnet();
+  const [hub, lp, lt, gest, carn] = await Promise.all([
     readJson(pre + 'hub.json'),
     has('produits/produits.json') ? readJson(pre + 'produits/produits.json') : null,
     has('marketing/tunnels/tunnel.json') ? readJson(pre + 'marketing/tunnels/tunnel.json') : null,
-    has(GESTION_FILE) ? readText(pre + GESTION_FILE) : null
+    has(GESTION_FILE) ? readText(pre + GESTION_FILE) : null,
+    has(CARNET_FILE) ? readText(pre + CARNET_FILE) : null
   ]);
+  S.carnet = parseCarnet(carn && carn.text); S.carnets[name] = S.carnet;
   S.gestion = parseGestion(gest && gest.text); S.gestions[name] = S.gestion;
   S.hub = normHub(hub && hub.data);
   // Anciens manifestes (produits.json / tunnel.json) : repris comme valeurs par défaut.
@@ -516,6 +529,7 @@ function render() {
   if (!S.proj || S.view === 'home') { S.cur = null; return renderHome(); }
   if (S.cur) return renderDetail();
   if (S.view === 'notes') return renderAllNotes();
+  if (S.view === 'carnet') return renderCarnet();
   if (S.view === 'pilot') return renderPilot();
   renderBoard();
 }
@@ -959,12 +973,159 @@ function gBriefText(phId) {
   return lines.filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
 }
 
+/* ------------------------- carnet du projet (carnet.md) ------------------------- */
+const CARNET_FILE = 'carnet.md';
+const CT = [['idee','💡','Idée'],['contenu','📝','Contenu'],['promesse','🎯','Promesse'],['accroche','🪝','Accroche / titre'],['vente','💰','Paragraphe de vente'],['objection','❓','Objection'],['verbatim','💬','Verbatim'],['autre','📌','Autre']];
+const CS = [['a-traiter','À traiter'],['en-cours','En cours'],['traitee','Traitée'],['ecartee','Écartée']];
+const cPath = proj => proj + '/' + CARNET_FILE;
+const ctOf = id => CT.find(t => t[0] === id) || CT[CT.length - 1];
+const csLabel = id => (CS.find(x => x[0] === id) || CS[0])[1];
+const fromLabel = (list, lbl, def) => { const n = gnorm(lbl); const x = list.find(t => gnorm(t[0]) === n || gnorm(t[t.length - 1]) === n || n.startsWith(gnorm(t[t.length - 1]))); return x ? x[0] : def; };
+function strHash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+function parseCarnet(md) {
+  const head = [], notes = []; let cur = null;
+  String(md || '').replace(/\r/g, '').split('\n').forEach(l => {
+    const m = /^##\s+(.*?)\s*$/.exec(l);
+    if (m) { cur = { titre: m[1], body: [] }; notes.push(cur); return; }
+    if (cur) cur.body.push(l); else head.push(l);
+  });
+  notes.forEach(n => {
+    const b = n.body; while (b.length && !b[0].trim()) b.shift();
+    if (b.length && /^\s*`/.test(b[0])) {
+      const l = b.shift(), ticks = [...l.matchAll(/`([^`]+)`/g)].map(x => x[1]);
+      if (ticks[0]) n.type = fromLabel(CT, ticks[0], 'autre');
+      if (ticks[1]) n.statut = fromLabel(CS, ticks[1], 'a-traiter');
+      const d = /\b(\d{4}-\d{2}-\d{2})\b/.exec(l); if (d) n.date = d[1];
+      const p = /pour\s*:\s*([^·]+)/.exec(l); if (p) n.pour = p[1].trim();
+      const i = /\bid\s*:\s*([\w-]+)/.exec(l); if (i) n.id = i[1];
+    }
+    n.texte = b.join('\n').trim(); delete n.body;
+    n.type = n.type || 'idee'; n.statut = n.statut || 'a-traiter'; n.date = n.date || '';
+    if (!n.id) n.id = 'h' + strHash(n.titre + '\n' + n.texte);
+  });
+  return { head: head.join('\n').trim(), notes };
+}
+function serializeCarnet(doc, proj) {
+  const head = doc.head || `# Carnet — ${proj}\n\n> Notes à traiter plus tard par une IA (idées, contenus, promesses, accroches, paragraphes de vente…). Géré par le hub copywriting. Une note = un titre « ## » + une ligne \`Type\` · \`Statut\` · date · id. Statuts : À traiter, En cours, Traitée, Écartée. Mode d'emploi pour les IA : 00-hub/FICHES-HUB.md.`;
+  return head + '\n\n' + doc.notes.map(n => {
+    const titre = (n.titre || n.texte.split('\n')[0].slice(0, 70) || ctOf(n.type)[2]).replace(/\s+/g, ' ').trim();
+    return `## ${titre}\n\n\`${ctOf(n.type)[2]}\` · \`${csLabel(n.statut)}\` · ${n.date || today()}${n.pour ? ' · pour : ' + n.pour : ''} · id : ${n.id}\n\n${n.texte ? n.texte + '\n\n' : ''}`;
+  }).join('').replace(/\n+$/, '\n');
+}
+const carnetOpen = doc => ((doc && doc.notes) || []).filter(n => n.statut === 'a-traiter' || n.statut === 'en-cours');
+function cchange(mut) {
+  mut(S.carnet); S.cPending.push(mut);
+  setSave('Modifications en attente…');
+  clearTimeout(S.cTimer); S.cTimer = setTimeout(flushCarnet, 1000);
+}
+async function flushCarnet() {
+  clearTimeout(S.cTimer);
+  if (S.cFlushing) await S.cFlushing;
+  if (!S.cPending.length) return;
+  const muts = S.cPending.splice(0), proj = S.proj;
+  S.cFlushing = (async () => {
+    setSave('<span class="spin"></span> Enregistrement…');
+    for (let i = 0; i < 4; i++) {
+      const cur = await readText(cPath(proj));
+      const doc = parseCarnet(cur && cur.text); muts.forEach(m => m(doc));
+      try {
+        await putFile(cPath(proj), b64(serializeCarnet(doc, proj)), cur && cur.sha, 'Hub copywriting · ' + proj + ' : carnet');
+        if (S.proj === proj) { S.carnet = doc; S.cPending.forEach(m => m(S.carnet)); S.carnets[proj] = S.carnet; }
+        setSave('✓ Enregistré sur GitHub'); return;
+      } catch (e) { if (e.status !== 409 && e.status !== 422) { S.cPending.unshift(...muts); setSave(''); toast(e.message, true); return; } }
+    }
+    S.cPending.unshift(...muts); setSave(''); toast(CARNET_FILE + ' modifié ailleurs en même temps : clique sur ↻ Synchroniser', true);
+  })();
+  await S.cFlushing; S.cFlushing = null;
+}
+const cFind = (doc, id) => doc.notes.find(n => n.id === id);
+function pourOptions(sel) {
+  const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' || x.i.categorie === 'produit').sort(byOrder);
+  const opt = (v, l) => `<option value="${esc(v)}"${v === (sel || '') ? ' selected' : ''}>${esc(l)}</option>`;
+  const known = items.some(x => x.f.rel === sel) || !sel || sel === 'cadrage' || sel === 'recherche';
+  return opt('', 'Pour : tout le projet') + opt('cadrage', 'Pour : Cadrage') + opt('recherche', 'Pour : Recherche') +
+    items.map(x => opt(x.f.rel, (x.i.categorie === 'tunnel' ? 'Page : ' : 'Produit : ') + x.i.nom)).join('') + (known ? '' : opt(sel, 'Pour : ' + sel));
+}
+function pourLabel(v) {
+  if (!v) return ''; if (v === 'cadrage') return 'Cadrage'; if (v === 'recherche') return 'Recherche';
+  const f = fileByRel(v); return f ? info(f).nom : v;
+}
+function carnetFiltered() {
+  const q = gnorm(S.cf.q);
+  return S.carnet.notes.filter(n => (S.cf.statut === 'all' || (S.cf.statut === 'open' ? (n.statut === 'a-traiter' || n.statut === 'en-cours') : (n.statut === 'traitee' || n.statut === 'ecartee')))
+    && (!S.cf.type || n.type === S.cf.type) && (!q || gnorm(n.titre + ' ' + n.texte).includes(q)));
+}
+function carnetCard(n) {
+  const t = ctOf(n.type);
+  if (S.cedit === n.id) return `<div class="cn" data-id="${esc(n.id)}">
+    <div class="row2" style="margin-bottom:8px"><select class="inp" id="ce-type" style="width:100%">${CT.map(x => `<option value="${x[0]}"${x[0] === n.type ? ' selected' : ''}>${x[1]} ${esc(x[2])}</option>`).join('')}</select>
+    <select class="inp" id="ce-pour" style="width:100%">${pourOptions(n.pour)}</select></div>
+    <input class="inp" id="ce-titre" value="${esc(n.titre)}" placeholder="Titre" style="margin-bottom:8px">
+    <textarea class="inp" id="ce-texte" rows="${Math.min(18, Math.max(4, n.texte.split('\n').length + 1))}">${esc(n.texte)}</textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><button class="btn" onclick="A.cEditCancel()">Annuler</button><button class="btn pri" onclick="A.cEditSave(this)">Enregistrer</button></div></div>`;
+  return `<div class="cn${n.statut === 'traitee' || n.statut === 'ecartee' ? ' done' : ''}" data-id="${esc(n.id)}">
+    <div class="cn-h"><span class="ty">${t[1]} ${esc(t[2])}</span><b>${esc(n.titre)}</b><span class="sp"></span>
+      <select class="inp cst-${n.statut}" onchange="A.cStatut(this)" title="Statut">${CS.map(x => `<option value="${x[0]}"${x[0] === n.statut ? ' selected' : ''}>${esc(x[1])}</option>`).join('')}</select>
+      <button class="mini" title="Modifier" onclick="A.cEdit(this)">✏️</button><button class="mini" title="Copier le texte" onclick="A.cCopy(this)">📋</button><button class="mini" title="Supprimer" onclick="A.cDel(this)">🗑</button></div>
+    ${n.texte ? `<div class="cn-t">${esc(n.texte)}</div>` : ''}
+    <div class="cn-f"><span>${esc(n.date)}</span>${n.pour ? `<span>→ ${esc(pourLabel(n.pour))}</span>` : ''}</div></div>`;
+}
+function renderCarnetList() {
+  const el = $('#clist'); if (!el) return;
+  const list = carnetFiltered();
+  el.innerHTML = list.length ? list.map(carnetCard).join('') : `<div class="empty" style="background:var(--surface)">${S.carnet.notes.length ? 'Aucune note pour ce filtre.' : 'Carnet vide. Note ta première idée ci-dessus.'}</div>`;
+}
+function renderCarnet() {
+  const c = cfg(), all = S.carnet.notes, open = carnetOpen(S.carnet).length, closed = all.filter(n => n.statut === 'traitee' || n.statut === 'ecartee').length;
+  const base = all.filter(n => S.cf.statut === 'all' || (S.cf.statut === 'open' ? (n.statut === 'a-traiter' || n.statut === 'en-cours') : (n.statut === 'traitee' || n.statut === 'ecartee')));
+  $('#main').innerHTML = `<div class="wrap" style="max-width:980px">
+    <div class="ph-head"><h1>Carnet · ${esc(S.proj)}</h1><span class="sp"></span>
+      <button class="btn" onclick="A.cBrief()">📋 Brief IA des notes à traiter</button>
+      <a class="btn ghost" href="https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(cPath(S.proj))}" target="_blank" rel="noopener">GitHub ↗</a></div>
+    <div class="box">
+      <div class="seg" style="margin-bottom:10px">${CT.map(t => `<button class="${S.ctype === t[0] ? 'on' : ''}" onclick="A.cType('${t[0]}')">${t[1]} ${esc(t[2])}</button>`).join('')}</div>
+      <input class="inp" id="c-titre" placeholder="Titre (facultatif)" style="margin-bottom:8px">
+      <textarea class="inp" id="c-texte" rows="4" placeholder="Note une idée, une promesse, un paragraphe de vente… (Ctrl + Entrée pour ajouter)" onkeydown="if((event.ctrlKey||event.metaKey)&&event.key==='Enter')A.cAdd()"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><select class="inp" id="c-pour" style="max-width:320px">${pourOptions('')}</select><span class="sp"></span><button class="btn pri" onclick="A.cAdd()">Ajouter au carnet</button></div>
+      <div class="help" style="font-size:12px;color:var(--text3);margin-top:8px">Enregistré dans <code>${esc(cPath(S.proj))}</code> (hub-projets).</div>
+    </div>
+    <div class="cbar">
+      <div class="tabs"><button class="${S.cf.statut === 'open' ? 'on' : ''}" onclick="A.cFilter('statut','open')">À traiter (${open})</button><button class="${S.cf.statut === 'done' ? 'on' : ''}" onclick="A.cFilter('statut','done')">Traitées (${closed})</button><button class="${S.cf.statut === 'all' ? 'on' : ''}" onclick="A.cFilter('statut','all')">Toutes (${all.length})</button></div>
+      <select class="inp" onchange="A.cFilter('type',this.value)"><option value="">Tous les types</option>${CT.map(t => { const k = base.filter(n => n.type === t[0]).length; return k ? `<option value="${t[0]}"${S.cf.type === t[0] ? ' selected' : ''}>${t[1]} ${esc(t[2])} (${k})</option>` : ''; }).join('')}</select>
+      <span class="sp"></span><input class="inp" style="max-width:240px" placeholder="Rechercher…" value="${esc(S.cf.q)}" oninput="S.cf.q=this.value;renderCarnetList()">
+    </div>
+    <div id="clist"></div></div>`;
+  renderCarnetList();
+}
+function carnetBrief(list) {
+  const pj = projetOf(S.hub);
+  const lines = [`Projet : ${S.proj} (dépôt ${cfg().repo}).`, pj.objectif ? 'Objectif : ' + pj.objectif : '', '',
+    `Le carnet ${cPath(S.proj)} contient des notes à traiter. Avant de commencer, lis ${gPath(S.proj)} (cadrage et recherche) et 00-hub/FICHES-HUB.md.`, '',
+    'Pour chaque note ci-dessous :',
+    '- 💡 Idée : développe-la et dis concrètement comment l’utiliser dans le projet.',
+    '- 📝 Contenu : mets-le en forme et indique où l’intégrer (page, produit, email).',
+    '- 🎯 Promesse : propose 3 formulations (résultat concret, sans promesse non prouvée).',
+    '- 🪝 Accroche / titre : propose 5 variantes, du plus direct au plus intrigant.',
+    '- 💰 Paragraphe de vente : réécris-le en 2 versions (A = au plus près de l’original, B = plus percutante).',
+    '- ❓ Objection : écris la réponse, prête à placer dans la page de vente ou la FAQ.',
+    '- 💬 Verbatim : ajoute-le à la rubrique « Verbatims » de gestion-projet.md, avec sa source.',
+    '- Si une note vise un fichier (« pour »), travaille dans ce fichier ou rends une proposition pour lui.',
+    '', 'Ensuite, dans carnet.md, passe chaque note traitée en `Traitée` et ajoute à la fin de son texte : « → Traité par [ton nom] le AAAA-MM-JJ : [où est le résultat] ». Ne supprime aucune note. Si tu ne peux pas écrire dans le dépôt, rends-moi le résultat note par note. Français, ton direct.', '', '---', ''];
+  list.forEach(n => {
+    const t = ctOf(n.type);
+    lines.push(`## ${n.titre}`, `${t[1]} ${t[2]} · ${csLabel(n.statut)}${n.date ? ' · ' + n.date : ''}${n.pour ? ' · pour : ' + n.pour + ' (' + pourLabel(n.pour) + ')' : ''} · id : ${n.id}`, '', n.texte || '(pas de texte)', '');
+  });
+  return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+}
+
 async function loadHubs() {
-  const has = p => S.tree.some(e => e.path === gPath(p));
-  const [res, gres] = await Promise.all([
+  const has = p => S.tree.some(e => e.path === gPath(p)), hasC = p => S.tree.some(e => e.path === cPath(p));
+  const [res, gres, cres] = await Promise.all([
     Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve({ data: S.hub }) : readJson(p + '/hub.json').catch(() => null))),
-    Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : has(p) ? readText(gPath(p)).catch(() => null) : null))
+    Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : has(p) ? readText(gPath(p)).catch(() => null) : null)),
+    Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : hasC(p) ? readText(cPath(p)).catch(() => null) : null))
   ]);
+  S.projects.forEach((p, k) => { if (p !== S.proj) S.carnets[p] = parseCarnet(cres[k] && cres[k].text); });
   S.projects.forEach((p, k) => { S.hubs[p] = normHub(res[k] && res[k].data); if (p !== S.proj) S.gestions[p] = parseGestion(gres[k] && gres[k].text); });
   S.homeLoaded = true;
 }
@@ -977,7 +1138,7 @@ function segsHtml(pj, st) {
   }).join('') + '</div>';
 }
 async function renderHome() {
-  if (S.proj) { S.hubs[S.proj] = S.hub; S.gestions[S.proj] = S.gestion; }
+  if (S.proj) { S.hubs[S.proj] = S.hub; S.gestions[S.proj] = S.gestion; S.carnets[S.proj] = S.carnet; }
   if (!S.homeLoaded) {
     $('#main').innerHTML = '<div class="wrap"><span class="spin"></span> Lecture des projets…</div>';
     try { await loadHubs(); } catch (e) { toast(e.message, true); }
@@ -1000,6 +1161,7 @@ async function renderHome() {
         <div><b>${st.ab}</b><span>🧪 à tester</span></div>
       </div>
       <div class="next${nx ? '' : ' ok'}">${nx ? '→ ' + esc(nx) : '✓ Étape prête à être terminée'}</div>
+      ${(n => n ? `<div class="due" style="color:var(--text2)">🗒 ${n} note(s) du carnet à traiter</div>` : '')(carnetOpen(S.carnets[p]).length)}
       ${pj.echeance ? `<div class="due">Échéance : ${esc(fmtDate(pj.echeance))} (${daysLeft(pj.echeance)})</div>` : ''}
     </div>`;
   }).join('');
@@ -1048,6 +1210,8 @@ function pilotTop() {
   if (st.changerList.length) todo += `<div class="grp">Notes ✏️ à traiter</div>` + st.changerList.slice(0, 6).map(x =>
     `<div class="todo" data-rel="${esc(x.f.rel)}" onclick="A.open(this)"><span class="ic">✏️</span><span>${esc(x.n.texte || x.n.extrait || 'Note')}<small>${esc(x.i.nom)}</small></span></div>`).join('') +
     (st.changerList.length > 6 ? `<div class="todo" onclick="A.go('notes')"><span class="ic">…</span><span>${st.changerList.length - 6} autre(s)</span></div>` : '');
+  const cOpen = carnetOpen(S.carnet).length;
+  if (cOpen) todo += `<div class="grp">Carnet</div><div class="todo" onclick="A.go('carnet')"><span class="ic">🗒</span><span>${cOpen} note(s) à faire traiter par une IA<small>Idées, promesses, paragraphes… → bouton « Brief IA » du carnet</small></span></div>`;
   if (st.inbox) todo += `<div class="grp">À affecter</div><div class="todo" onclick="A.go('board')"><span class="ic">📥</span><span>${st.inbox} fichier(s) à classer en tunnel ou produit</span></div>`;
   if (st.incomplets.length) todo += `<div class="grp">Fiches à compléter</div>` + st.incomplets.slice(0, 5).map(x =>
     `<div class="todo" data-rel="${esc(x.f.rel)}" onclick="A.open(this)"><span class="ic">${ICONS[x.f.kind]}</span><span>${esc(x.i.nom)}<small>${x.i.categorie === 'produit' && !x.i.type ? 'type et ' : ''}${x.i.resume ? '' : 'résumé manquant'}</small></span></div>`).join('');
@@ -1220,12 +1384,52 @@ Contenu des étapes Cadrage (cible, promesse principale, offre et prix, ce qui n
 - Listes : une ligne « - » par élément. Verbatims : phrases réelles de la cible avec leur source, jamais inventées. Concurrents : nom — promesse — prix — angle. Objections : objection → réponse.
 - Lis ce fichier avant d'écrire une page ou un produit du projet : c'est la base de la copie.
 
+## Carnet du projet : \`<projet>/carnet.md\`
+Notes rapides du porteur de projet, à traiter plus tard par une IA : idées, contenus, promesses, accroches, paragraphes de vente, objections, verbatims.
+- Une note = un titre « ## », suivi d'une ligne de métadonnées : \`Type\` · \`Statut\` · date · pour : fichier visé (facultatif) · id : identifiant. Puis le texte.
+- Statuts : \`À traiter\`, \`En cours\`, \`Traitée\`, \`Écartée\`.
+- Pour traiter une note : fais le travail demandé (en t'appuyant sur gestion-projet.md), range le résultat au bon endroit (page, produit, rubrique de gestion-projet.md, ou propositions), puis passe la note en \`Traitée\` et ajoute à la fin de son texte une ligne « → Traité par [ton nom] le AAAA-MM-JJ : [où est le résultat] ».
+- Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).
+
 ## Avancement du projet
 La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : cadrage, recherche, produits, tunnel, relecture, lancement, optimisation), l'objectif, l'échéance et les tâches de chaque étape (\`taches\`, avec \`fait: true\` quand elles sont cochées). Une IA s'en sert pour savoir où en est le projet et proposer la suite ; elle ne la modifie pas.
 `;
 
 const A = {
-  home() { if (!confirmLeave()) return; flush(); flushGestion(); S.view = 'home'; S.cur = null; S.dirty = false; render(); },
+  cType(t) { const ti = $('#c-titre').value, tx = $('#c-texte').value, po = $('#c-pour').value; S.ctype = t; renderCarnet(); $('#c-titre').value = ti; $('#c-texte').value = tx; $('#c-pour').value = po; $('#c-texte').focus(); },
+  cAdd() {
+    const titre = $('#c-titre').value.trim(), texte = $('#c-texte').value.trim(), pour = $('#c-pour').value;
+    if (!titre && !texte) return toast('Écris quelque chose', true);
+    const n = { id: uid(), titre: titre || texte.split('\n')[0].slice(0, 70), texte, type: S.ctype, statut: 'a-traiter', date: today() };
+    if (pour) n.pour = pour;
+    cchange(d => { d.notes.unshift(Object.assign({}, n)); });
+    if (S.cf.statut === 'done') S.cf.statut = 'open';
+    renderCarnet(); $('#c-pour').value = pour; $('#c-texte').focus();
+    toast('Ajouté au carnet');
+  },
+  cStatut(el) { const id = el.closest('[data-id]').dataset.id, v = el.value; cchange(d => { const n = cFind(d, id); if (n) n.statut = v; }); renderCarnet(); },
+  cEdit(el) { S.cedit = el.closest('[data-id]').dataset.id; renderCarnetList(); const t = $('#ce-texte'); if (t) t.focus(); },
+  cEditCancel() { S.cedit = null; renderCarnetList(); },
+  cEditSave(el) {
+    const id = el.closest('[data-id]').dataset.id;
+    const patch = { type: $('#ce-type').value, pour: $('#ce-pour').value, titre: $('#ce-titre').value.trim(), texte: $('#ce-texte').value.trim() };
+    if (!patch.titre) patch.titre = patch.texte.split('\n')[0].slice(0, 70) || ctOf(patch.type)[2];
+    cchange(d => { const n = cFind(d, id); if (n) { Object.assign(n, patch); if (!n.pour) delete n.pour; } });
+    S.cedit = null; renderCarnet();
+  },
+  cCopy(el) { const n = cFind(S.carnet, el.closest('[data-id]').dataset.id); if (n) navigator.clipboard.writeText(n.texte || n.titre).then(() => toast('Copié')); },
+  cDel(el) {
+    const id = el.closest('[data-id]').dataset.id;
+    if (!confirm('Supprimer cette note du carnet ?\n(Pour la garder sans la traiter, choisis plutôt le statut « Écartée ».)')) return;
+    cchange(d => { d.notes = d.notes.filter(n => n.id !== id); }); renderCarnet();
+  },
+  cFilter(k, v) { S.cf[k] = v; renderCarnet(); },
+  cBrief() {
+    const list = carnetFiltered().filter(n => n.statut === 'a-traiter' || n.statut === 'en-cours');
+    if (!list.length) return toast('Aucune note à traiter dans ce filtre', true);
+    showText('Brief IA · ' + list.length + ' note(s) du carnet', carnetBrief(list));
+  },
+  home() { if (!confirmLeave()) return; flush(); flushGestion(); flushCarnet(); S.view = 'home'; S.cur = null; S.dirty = false; render(); },
   openPilot(p) { S.view = 'pilot'; S.pilotPhase = null; if (p === S.proj) { S.cur = null; render(); } else A.pick(p); },
   go(v) {
     if (v.startsWith('f:')) {
@@ -1446,10 +1650,10 @@ function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.
 setTheme(localStorage.getItem(LS_THEME) || 'light');
 $('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 $('#btn-settings').onclick = () => A.settings();
-$('#btn-sync').onclick = async () => { if (!confirmLeave()) return; await flush(); await flushGestion(); S.dirty = false; const rel = S.cur && S.cur.rel; reloadAll(rel).then(() => toast('Synchronisé avec GitHub')).catch(e => toast(e.message, true)); };
+$('#btn-sync').onclick = async () => { if (!confirmLeave()) return; await flush(); await flushGestion(); await flushCarnet(); S.dirty = false; const rel = S.cur && S.cur.rel; reloadAll(rel).then(() => toast('Synchronisé avec GitHub')).catch(e => toast(e.message, true)); };
 $('#proj-sel').onchange = e => { if (e.target.value === '__new') { e.target.value = S.proj || ''; return A.newProject(); } A.pick(e.target.value); };
 document.querySelectorAll('#view-tabs button').forEach(b => b.onclick = () => { if (!confirmLeave()) return; if (b.dataset.v === 'home') return A.home(); S.view = b.dataset.v; S.cur = null; S.dirty = false; render(); });
-window.addEventListener('beforeunload', e => { if (S.dirty || S.pending.length || S.gPending.length) { flush(); flushGestion(); e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (S.dirty || S.pending.length || S.gPending.length || S.cPending.length) { flush(); flushGestion(); flushCarnet(); e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') A.close(); });
 
 function fillProjects() {

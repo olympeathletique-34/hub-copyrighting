@@ -17,6 +17,7 @@ Outil de gestion des contenus de copywriting : https://hub-copyrighting.vercel.a
 - **Modifier** : éditeur visuel, enregistrement direct sur GitHub (scripts coupés pendant l'édition, pour ne pas enregistrer le contenu qu'ils génèrent).
 - **Brief IA** : copie la fiche et les notes à traiter, prêtes à coller dans une autre IA.
 - **Parcourir** le tunnel page par page.
+- **Carnet** (par projet) : capture rapide de notes à faire traiter plus tard par une IA (idée, contenu, promesse, accroche, paragraphe de vente, objection, verbatim), avec statut (à traiter, en cours, traitée, écartée), fichier visé, filtres et recherche. Enregistré dans `<projet>/carnet.md` (hub-projets). Bouton « Brief IA » pour faire traiter les notes ouvertes.
 - Thème clair par défaut, sombre en option.
 
 ## Où sont les infos
