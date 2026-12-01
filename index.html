@@ -216,6 +216,11 @@ main{flex:1;min-height:0;overflow:auto}
 .ai-tag{margin-top:8px;font-size:12.5px;color:var(--accent-text);background:var(--accent-soft);border-radius:8px;padding:4px 9px;display:inline-block}
 .rep{margin-top:10px;border-top:1px dashed var(--border);padding-top:8px}
 .rep summary{cursor:pointer;font-size:13px;color:var(--text2)}
+.md{margin-top:6px;font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
+.md .ml{height:7px}.md .mh{font-weight:700;margin-top:4px}.md .mli{padding-left:12px;text-indent:-10px}
+.md .mq{border-left:3px solid var(--border);padding-left:10px;color:var(--text2)}.md .mq .ml{height:5px}
+.md .mc{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--surface2);padding:0 8px;white-space:pre-wrap}
+.md code{font-size:12.5px;background:var(--surface2);border-radius:4px;padding:0 4px}.md hr{border:0;border-top:1px dashed var(--border);margin:8px 0}
 .pt{font-weight:700}.pt-forte{color:var(--green)}.pt-moyenne{color:var(--blue)}.pt-faible{color:var(--orange)}.pt-hors-sujet{color:var(--red)}
 pre.prompt{white-space:pre-wrap;background:var(--surface2);border-radius:9px;padding:10px 12px;font-size:12.5px;line-height:1.5;margin:6px 0 0;max-height:340px;overflow:auto;font-family:ui-monospace,Menlo,monospace}
 .exec{margin-top:12px}
@@ -1028,6 +1033,11 @@ function parseReponse(lines) {
   r.analyse = mdUnesc(ana.join('\n').trim()); r.prompt = pr.join('\n').trim();
   return r;
 }
+// Auteur d'une réponse : « ### Réponse de Mistral · … » ou « ### Réponse · Mistral · … ».
+function repAuteur(h) {
+  const m = /Réponse\s+de\s+([^·\n]+)/i.exec(h) || /Réponse\s*·\s*([^·\n]+)/i.exec(h);
+  return m ? m[1].replace(/[*_`]/g, '').trim() || 'IA' : 'IA';
+}
 function parseCarnet(md) {
   const head = [], notes = []; let cur = null, fence = false;
   String(md || '').replace(/\r/g, '').split('\n').forEach(l => {
@@ -1046,9 +1056,20 @@ function parseCarnet(md) {
       const p = /pour\s*:\s*([^·]+)/.exec(l); if (p) n.pour = p[1].trim();
       const i = /\bid\s*:\s*([\w-]+)/.exec(l); if (i) n.id = i[1];
     }
-    let f = false; const k = b.findIndex(l => { if (isFence(l)) f = !f; return !f && /^###\s+Réponse/i.test(l); });
-    const texte = k === -1 ? b : b.slice(0, k);
-    if (k !== -1) n.reponse = parseReponse(b.slice(k));
+    // Une note peut avoir plusieurs réponses : une par IA (« ### Réponse de Mistral · date »…).
+    let f = false; const ks = []; b.forEach((l, i) => { if (isFence(l)) f = !f; if (!f && /^###\s+Réponse/i.test(l)) ks.push(i); });
+    const texte = ks.length ? b.slice(0, ks[0]) : b;
+    n.autres = [];
+    ks.forEach((k, j) => {
+      const seg = b.slice(k, j + 1 < ks.length ? ks[j + 1] : b.length);
+      while (seg.length && /^\s*(-{3,})?\s*$/.test(seg[seg.length - 1])) seg.pop();
+      const au = repAuteur(seg[0]);
+      if (!n.reponse && /^claude$/i.test(au)) {
+        n.reponse = parseReponse(seg.slice());
+        // Réponse écrite à la main (pas au format du hub) : on la réécrit telle quelle.
+        if (!/version\s*:/i.test(seg[0])) n.reponse.raw = seg.join('\n');
+      } else n.autres.push({ auteur: au, date: (/\b(\d{4}-\d{2}-\d{2})\b/.exec(seg[0]) || [])[1] || '', md: seg.join('\n'), corps: mdUnesc(seg.slice(1).join('\n').trim()) });
+    });
     n.texte = mdUnesc(texte.join('\n').trim()); delete n.body;
     n.type = n.type || 'idee'; n.statut = n.statut || 'a-traiter'; n.date = n.date || '';
     if (!n.id) n.id = 'h' + strHash(n.titre + '\n' + n.texte);
@@ -1064,10 +1085,10 @@ function reponseMd(r) {
     (r.prompt ? '#### Prompt à exécuter\n\n~~~text\n' + r.prompt.replace(/^~~~/gm, '\u00a0~~~') + '\n~~~\n\n' : '');
 }
 function serializeCarnet(doc, proj) {
-  const head = doc.head || `# Carnet — ${proj}\n\n> Notes à traiter plus tard par une IA (idées, contenus, promesses, accroches, paragraphes de vente…). Géré par le hub copywriting. Une note = un titre « ## » + une ligne \`Type\` · \`Statut\` · date · id. Statuts : À traiter, En cours, Traitée, Écartée. Sous une note, « ### Réponse de Claude » = son analyse (pertinence, prise en compte, prompt à exécuter). Mode d'emploi pour les IA : 00-hub/FICHES-HUB.md.`;
+  const head = doc.head || `# Carnet — ${proj}\n\n> Notes à traiter plus tard par une IA (idées, contenus, promesses, accroches, paragraphes de vente…). Géré par le hub copywriting. Une note = un titre « ## » + une ligne \`Type\` · \`Statut\` · date · id. Statuts : À traiter, En cours, Traitée, Écartée. Sous une note, une réponse par IA : « ### Réponse de Claude », « ### Réponse de Mistral »… (chaque IA n'écrit que son bloc, sous la bonne note). Mode d'emploi pour les IA : 00-hub/FICHES-HUB.md.`;
   return head + '\n\n' + doc.notes.map(n => {
     const titre = (n.titre || n.texte.split('\n')[0].slice(0, 70) || ctOf(n.type)[2]).replace(/\s+/g, ' ').trim();
-    return `## ${titre}\n\n\`${ctOf(n.type)[2]}\` · \`${csLabel(n.statut)}\` · ${n.date || today()}${n.pour ? ' · pour : ' + n.pour : ''} · id : ${n.id}\n\n${n.texte ? mdEsc(n.texte) + '\n\n' : ''}${n.reponse ? reponseMd(n.reponse) : ''}`;
+    return `## ${titre}\n\n\`${ctOf(n.type)[2]}\` · \`${csLabel(n.statut)}\` · ${n.date || today()}${n.pour ? ' · pour : ' + n.pour : ''} · id : ${n.id}\n\n${n.texte ? mdEsc(n.texte) + '\n\n' : ''}${n.reponse ? (n.reponse.raw ? n.reponse.raw + '\n\n' : reponseMd(n.reponse)) : ''}${(n.autres || []).map(a => a.md + '\n\n').join('')}`;
   }).join('').replace(/\n+$/, '\n');
 }
 const carnetOpen = doc => ((doc && doc.notes) || []).filter(n => n.statut === 'a-traiter' || n.statut === 'en-cours');
@@ -1328,10 +1349,30 @@ function refreshAi() { const b = $('#ai-banner'); if (b) b.innerHTML = aiBannerH
 function reponseHtml(n) {
   const st = aiState(n), r = n.reponse;
   const badge = !isOpen(n) ? '' : st === 'nouvelle' ? '<div class="ai-tag">🆕 En attente de la réponse de Claude</div>' : st === 'modifiee' ? '<div class="ai-tag">✏️ Note modifiée : nouvelle réponse de Claude en attente</div>' : '';
-  if (!r) return badge;
-  return badge + `<details class="rep"${isOpen(n) && st === 'ok' ? ' open' : ''}><summary>🤖 <b>Claude</b> · <span class="pt pt-${esc(r.pertinence)}">${esc(lblOf(PERT, r.pertinence))}</span> · ${esc(lblOf(PRISE, r.prise))}${r.ou ? ' · ' + esc(r.ou) : ''} <span style="color:var(--text3)">· ${esc(r.date)}</span></summary>
-    ${r.analyse ? `<div class="cn-t">${esc(r.analyse)}</div>` : ''}
-    ${r.prompt ? `<div style="display:flex;align-items:center;gap:8px;margin-top:10px"><b style="font-size:12.5px">Prompt à exécuter</b><button class="mini" onclick="A.cCopyPrompt(this)">📋 Copier</button></div><pre class="prompt">${esc(r.prompt)}</pre>` : ''}</details>`;
+  const autres = (n.autres || []).map(a => `<details class="rep"><summary>${iaIcon(a.auteur)} <b>Réponse de ${esc(a.auteur)}</b>${a.date ? ` <span style="color:var(--text3)">· ${esc(a.date)}</span>` : ''}</summary>
+    <div class="md">${mdLite(a.corps)}</div></details>`).join('');
+  if (!r) return badge + autres;
+  return badge + `<details class="rep"${isOpen(n) && st === 'ok' ? ' open' : ''}><summary>${iaIcon('Claude')} <b>Réponse de Claude</b>${r.pertinence ? ` · <span class="pt pt-${esc(r.pertinence)}">${esc(lblOf(PERT, r.pertinence))}</span> · ${esc(lblOf(PRISE, r.prise))}` : ''}${r.ou ? ' · ' + esc(r.ou) : ''} <span style="color:var(--text3)">· ${esc(r.date)}</span></summary>
+    ${r.analyse ? `<div class="md">${mdLite(r.analyse)}</div>` : ''}
+    ${r.prompt ? `<div style="display:flex;align-items:center;gap:8px;margin-top:10px"><b style="font-size:12.5px">Prompt à exécuter</b><button class="mini" onclick="A.cCopyPrompt(this)">📋 Copier</button></div><pre class="prompt">${esc(r.prompt)}</pre>` : ''}</details>` + autres;
+}
+const iaIcon = a => ({ claude: '🟠', mistral: '🟧', chatgpt: '🟢', gemini: '🔷' })[String(a).toLowerCase()] || '🤖';
+// Markdown minimal pour lire les réponses (gras, italique, code, citations, listes, sous-titres). Tout est échappé d'abord.
+function mdLite(t) {
+  const inl = x => esc(x).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  let fence = false;
+  return String(t || '').split('\n').map(l => {
+    if (isFence(l)) { fence = !fence; return ''; }
+    if (fence) return `<div class="mc">${esc(l) || '&nbsp;'}</div>`;
+    let q = false; if (/^\s*>/.test(l)) { q = true; l = l.replace(/^\s*>\s?/, ''); }
+    let h = '';
+    if (!l.trim()) h = '<div class="ml"></div>';
+    else if (/^#{3,6}\s+/.test(l)) h = `<div class="mh">${inl(l.replace(/^#+\s+/, ''))}</div>`;
+    else if (/^\s*[-*]\s+/.test(l)) h = `<div class="mli">• ${inl(l.replace(/^\s*[-*]\s+/, ''))}</div>`;
+    else if (/^\s*-{3,}\s*$/.test(l)) h = '<hr>';
+    else h = `<div>${inl(l)}</div>`;
+    return q ? `<div class="mq">${h}</div>` : h;
+  }).join('');
 }
 
 function carnetBrief(list) {
@@ -1627,7 +1668,7 @@ Notes rapides du porteur de projet, à traiter plus tard par une IA : idées, co
 - Une note = un titre « ## », suivi d'une ligne de métadonnées : \`Type\` · \`Statut\` · date · pour : fichier visé (facultatif) · id : identifiant. Puis le texte.
 - Statuts : \`À traiter\`, \`En cours\`, \`Traitée\`, \`Écartée\`.
 - Pour traiter une note : fais le travail demandé (en t'appuyant sur gestion-projet.md), range le résultat au bon endroit (page, produit, rubrique de gestion-projet.md, ou propositions), puis passe la note en \`Traitée\` et ajoute à la fin de son texte une ligne « → Traité par [ton nom] le AAAA-MM-JJ : [où est le résultat] ».
-- Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).\n- Sous une note, le bloc « ### Réponse de Claude » est l'analyse de Claude (pertinence, prise en compte, où, prompt à exécuter) : ne le modifie pas ; si tu exécutes son prompt, signale-le dans la ligne « → Traité par… ».\n\n### Répondre aux notes (quand on te demande « réponds aux notes du carnet »)\nTraite les notes \`À traiter\` ou \`En cours\` qui n'ont pas de bloc « ### Réponse », ou dont le texte a changé depuis. Lis d'abord gestion-projet.md, decisions.md, README.md du projet et 00-hub/identite.md. Sous chaque note, ajoute exactement ce bloc (le hub l'affiche) :\n\n    ### Réponse de [ton nom] · AAAA-MM-JJ\n\n    Pertinence : **Forte | Moyenne | Faible | Hors sujet** · Prise en compte : **Telle quelle | À adapter | Plus tard | À ne pas retenir** · Où : [fichier ou rubrique]\n\n    [Analyse en 3 à 6 phrases : pourquoi, lien avec le projet, comment adapter, risques.]\n\n    #### Prompt à exécuter\n\n    ~~~text\n    [Prompt autonome prêt à coller dans une IA qui a accès au dépôt : quoi lire, quoi produire, où l'écrire, contraintes.]\n    ~~~\n\nPas de prompt si la note n'est pas retenue. Si une réponse existe déjà pour une note modifiée, remplace ce bloc. Puis réécris \`<projet>/prompt-execution.md\` : titre « # Prompt d'exécution — [projet] », une section « ## Synthèse » (3 à 5 lignes), une section « ## Prompt à exécuter » avec le prompt global priorisé dans un bloc ~~~text.\n- \`<projet>/prompt-execution.md\` contient le prompt d'exécution global préparé par Claude à partir des notes ouvertes : c'est le plan de travail prioritaire.
+- Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).\n- Sous une note, chaque IA a son propre bloc « ### Réponse de [nom de l'IA] » (Claude, Mistral, ChatGPT, Gemini…). Celui de Claude contient son analyse (pertinence, prise en compte, où, prompt à exécuter). Ne modifie jamais le bloc d'une autre IA ; si tu exécutes le prompt de Claude, signale-le dans la ligne « → Traité par… ».\n\n### Répondre aux notes (quand on te demande « réponds aux notes du carnet »)\nTraite les notes \`À traiter\` ou \`En cours\` qui n'ont pas de bloc « ### Réponse », ou dont le texte a changé depuis. Lis d'abord gestion-projet.md, decisions.md, README.md du projet et 00-hub/identite.md. Sous chaque note, ajoute ton bloc **sous cette note-là** : après son texte et les réponses des autres IA, juste avant la note suivante (le « ## » suivant), jamais en fin de fichier. Un bloc par IA et par note, avec exactement cette forme (le hub affiche chaque bloc, pliable, sous le nom de l'IA) :\n\n    ### Réponse de [ton nom] · AAAA-MM-JJ\n\n    Pertinence : **Forte | Moyenne | Faible | Hors sujet** · Prise en compte : **Telle quelle | À adapter | Plus tard | À ne pas retenir** · Où : [fichier ou rubrique]\n\n    [Analyse en 3 à 6 phrases : pourquoi, lien avec le projet, comment adapter, risques.]\n\n    #### Prompt à exécuter\n\n    ~~~text\n    [Prompt autonome prêt à coller dans une IA qui a accès au dépôt : quoi lire, quoi produire, où l'écrire, contraintes.]\n    ~~~\n\nPas de prompt si la note n'est pas retenue. Si ta réponse existe déjà pour une note modifiée, remplace ton propre bloc. Puis réécris \`<projet>/prompt-execution.md\` : titre « # Prompt d'exécution — [projet] », une section « ## Synthèse » (3 à 5 lignes), une section « ## Prompt à exécuter » avec le prompt global priorisé dans un bloc ~~~text.\n- \`<projet>/prompt-execution.md\` contient le prompt d'exécution global préparé par Claude à partir des notes ouvertes : c'est le plan de travail prioritaire.
 
 ## Avancement du projet
 La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : cadrage, recherche, produits, tunnel, relecture, lancement, optimisation), l'objectif, l'échéance et les tâches de chaque étape (\`taches\`, avec \`fait: true\` quand elles sont cochées). Une IA s'en sert pour savoir où en est le projet et proposer la suite ; elle ne la modifie pas.
