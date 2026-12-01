@@ -210,6 +210,16 @@ main{flex:1;min-height:0;overflow:auto}
 .cn .ty{font-size:12px;font-weight:600;padding:1px 8px;border-radius:20px;background:var(--surface2);color:var(--text2);white-space:nowrap}
 .cn select{padding:3px 6px;font-size:12px}
 .cst-a-traiter{color:var(--orange)!important}.cst-en-cours{color:var(--blue)!important}.cst-traitee{color:var(--green)!important}.cst-ecartee{color:var(--text3)!important}
+.ai-b{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--accent-soft);color:var(--accent-text);border-radius:12px;padding:10px 14px;font-size:13.5px}
+.ai-b.ok{background:var(--green-soft);color:var(--green)}
+.ai-b.err{background:var(--red-soft);color:var(--red)}
+.ai-tag{margin-top:8px;font-size:12.5px;color:var(--accent-text);background:var(--accent-soft);border-radius:8px;padding:4px 9px;display:inline-block}
+.rep{margin-top:10px;border-top:1px dashed var(--border);padding-top:8px}
+.rep summary{cursor:pointer;font-size:13px;color:var(--text2)}
+.pt{font-weight:700}.pt-forte{color:var(--green)}.pt-moyenne{color:var(--blue)}.pt-faible{color:var(--orange)}.pt-hors-sujet{color:var(--red)}
+pre.prompt{white-space:pre-wrap;background:var(--surface2);border-radius:9px;padding:10px 12px;font-size:12.5px;line-height:1.5;margin:6px 0 0;max-height:340px;overflow:auto;font-family:ui-monospace,Menlo,monospace}
+.exec{margin-top:12px}
+.exec summary{cursor:pointer}
 .cbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
 .grp{font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--text3);margin:14px 6px 4px}
 code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--surface2);padding:1px 5px;border-radius:5px}
@@ -265,7 +275,7 @@ const IGNORE = ['hub.json','produits.json','tunnel.json','README.md','.gitkeep']
 const LOOSE_EXT = ['html','htm','pdf','docx','doc','odt','xlsx','xls','ods','pptx','ppt','epub','mp4','mov','webm','m4v','mp3','wav','m4a','ogg','zip'];
 const HUB_INFO = 'Fiches du hub copywriting (hub-copyrighting.vercel.app). Clé = chemin du fichier dans ce dossier projet. Champs : categorie (tunnel | produit | archive | vide = à affecter), nom, type (produits), role (produits), etape (tunnel), ordre, statut (brouillon | a-revoir | valide), resume, pour_qui, promesse, notes ; clé « projet » : étape en cours, objectif, échéance et tâches du projet (géré par le porteur de projet). Les IA peuvent ajouter ou compléter resume / pour_qui / promesse / type ; elles ne suppriment jamais les notes du porteur de projet. Voir 00-hub/FICHES-HUB.md.';
 
-const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null,
+const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
   cur: null, curText: null, curBlobUrl: null, mode: 'apercu', mobile: false, dirty: false, ntype: 'changer', nfilter: 'open',
   pending: [], flushTimer: null, flushing: null, showArch: false };
 
@@ -440,13 +450,15 @@ async function openProject(name) {
   const blobs = S.tree.filter(e => e.type === 'blob' && e.path.startsWith(pre));
   const has = p => blobs.some(e => e.path === pre + p);
   await flushGestion(); await flushCarnet();
-  const [hub, lp, lt, gest, carn] = await Promise.all([
+  const [hub, lp, lt, gest, carn, execF] = await Promise.all([
     readJson(pre + 'hub.json'),
     has('produits/produits.json') ? readJson(pre + 'produits/produits.json') : null,
     has('marketing/tunnels/tunnel.json') ? readJson(pre + 'marketing/tunnels/tunnel.json') : null,
     has(GESTION_FILE) ? readText(pre + GESTION_FILE) : null,
-    has(CARNET_FILE) ? readText(pre + CARNET_FILE) : null
+    has(CARNET_FILE) ? readText(pre + CARNET_FILE) : null,
+    has(EXEC_FILE) ? readText(pre + EXEC_FILE).catch(() => null) : null
   ]);
+  S.exec = parseExec(execF && execF.text); S.aiError = null; S.aiBlocked = false; clearTimeout(S.aiTimer);
   S.carnet = parseCarnet(carn && carn.text); S.carnets[name] = S.carnet;
   S.gestion = parseGestion(gest && gest.text); S.gestions[name] = S.gestion;
   S.hub = normHub(hub && hub.data);
@@ -982,10 +994,45 @@ const ctOf = id => CT.find(t => t[0] === id) || CT[CT.length - 1];
 const csLabel = id => (CS.find(x => x[0] === id) || CS[0])[1];
 const fromLabel = (list, lbl, def) => { const n = gnorm(lbl); const x = list.find(t => gnorm(t[0]) === n || gnorm(t[t.length - 1]) === n || n.startsWith(gnorm(t[t.length - 1]))); return x ? x[0] : def; };
 function strHash(str) { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
+const PERT = [['forte', 'Forte'], ['moyenne', 'Moyenne'], ['faible', 'Faible'], ['hors-sujet', 'Hors sujet']];
+const PRISE = [['telle-quelle', 'Telle quelle'], ['a-adapter', 'À adapter'], ['plus-tard', 'Plus tard'], ['ne-pas-retenir', 'À ne pas retenir']];
+const lblOf = (list, id) => (list.find(x => x[0] === id) || [, id || '—'])[1];
+// Empreinte du contenu d'une note : si elle change, la note a été modifiée depuis la réponse de Claude.
+const noteVersion = n => strHash([n.type, (n.titre || '').replace(/\s+/g, ' ').trim(), (n.texte || '').trim(), n.pour || ''].join('|'));
+const isFence = l => /^\s*(~~~|```)/.test(l);
+// Un « # » en début de ligne dans un texte libre est écrit « \# » pour ne pas être pris pour un titre de note.
+const mdEsc = t => String(t || '').replace(/^(\\*)#/gm, '\\$1#');
+const mdUnesc = t => String(t || '').replace(/^\\(\\*)#/gm, '$1#');
+function parseReponse(lines) {
+  const r = { auteur: 'Claude', date: '', version: '', pertinence: '', prise: '', ou: '', analyse: '', prompt: '' };
+  const h = lines.shift() || '';
+  const a = /Réponse de\s+([^·]+)/i.exec(h); if (a) r.auteur = a[1].trim();
+  const d = /\b(\d{4}-\d{2}-\d{2})\b/.exec(h); if (d) r.date = d[1];
+  const v = /version\s*:\s*([\w-]+)/i.exec(h); if (v) r.version = v[1];
+  const ana = [], pr = []; let mode = 'ana', fence = false;
+  lines.forEach(l => {
+    if (mode === 'ana' && /^####\s+Prompt/i.test(l)) { mode = 'pre'; return; }
+    if (mode === 'pre') { if (isFence(l)) { mode = 'prompt'; } return; }
+    if (mode === 'prompt') { if (isFence(l)) { mode = 'end'; return; } pr.push(l); return; }
+    if (mode === 'ana') {
+      let m;
+      if ((m = /Pertinence\s*:\s*\**([^*·\n]+)/i.exec(l))) {
+        r.pertinence = fromLabel(PERT, m[1].trim(), '');
+        const p = /Prise en compte\s*:\s*\**([^*·\n]+)/i.exec(l); if (p) r.prise = fromLabel(PRISE, p[1].trim(), '');
+        const o = /Où\s*:\s*(.+)$/i.exec(l); if (o) r.ou = o[1].replace(/\*/g, '').trim();
+        return;
+      }
+      ana.push(l);
+    }
+  });
+  r.analyse = mdUnesc(ana.join('\n').trim()); r.prompt = pr.join('\n').trim();
+  return r;
+}
 function parseCarnet(md) {
-  const head = [], notes = []; let cur = null;
+  const head = [], notes = []; let cur = null, fence = false;
   String(md || '').replace(/\r/g, '').split('\n').forEach(l => {
-    const m = /^##\s+(.*?)\s*$/.exec(l);
+    if (isFence(l)) fence = !fence;
+    const m = !fence && /^##\s+(.*?)\s*$/.exec(l);
     if (m) { cur = { titre: m[1], body: [] }; notes.push(cur); return; }
     if (cur) cur.body.push(l); else head.push(l);
   });
@@ -999,17 +1046,26 @@ function parseCarnet(md) {
       const p = /pour\s*:\s*([^·]+)/.exec(l); if (p) n.pour = p[1].trim();
       const i = /\bid\s*:\s*([\w-]+)/.exec(l); if (i) n.id = i[1];
     }
-    n.texte = b.join('\n').trim(); delete n.body;
+    let f = false; const k = b.findIndex(l => { if (isFence(l)) f = !f; return !f && /^###\s+Réponse/i.test(l); });
+    const texte = k === -1 ? b : b.slice(0, k);
+    if (k !== -1) n.reponse = parseReponse(b.slice(k));
+    n.texte = mdUnesc(texte.join('\n').trim()); delete n.body;
     n.type = n.type || 'idee'; n.statut = n.statut || 'a-traiter'; n.date = n.date || '';
     if (!n.id) n.id = 'h' + strHash(n.titre + '\n' + n.texte);
   });
   return { head: head.join('\n').trim(), notes };
 }
+function reponseMd(r) {
+  return `### Réponse de ${r.auteur || 'Claude'} · ${r.date || today()} · version : ${r.version || ''}\n\n` +
+    `Pertinence : **${lblOf(PERT, r.pertinence)}** · Prise en compte : **${lblOf(PRISE, r.prise)}**${r.ou ? ' · Où : ' + r.ou.replace(/\n+/g, ' ') : ''}\n\n` +
+    (r.analyse ? mdEsc(r.analyse) + '\n\n' : '') +
+    (r.prompt ? '#### Prompt à exécuter\n\n~~~text\n' + r.prompt.replace(/^~~~/gm, '\u00a0~~~') + '\n~~~\n\n' : '');
+}
 function serializeCarnet(doc, proj) {
-  const head = doc.head || `# Carnet — ${proj}\n\n> Notes à traiter plus tard par une IA (idées, contenus, promesses, accroches, paragraphes de vente…). Géré par le hub copywriting. Une note = un titre « ## » + une ligne \`Type\` · \`Statut\` · date · id. Statuts : À traiter, En cours, Traitée, Écartée. Mode d'emploi pour les IA : 00-hub/FICHES-HUB.md.`;
+  const head = doc.head || `# Carnet — ${proj}\n\n> Notes à traiter plus tard par une IA (idées, contenus, promesses, accroches, paragraphes de vente…). Géré par le hub copywriting. Une note = un titre « ## » + une ligne \`Type\` · \`Statut\` · date · id. Statuts : À traiter, En cours, Traitée, Écartée. Sous une note, « ### Réponse de Claude » = son analyse (pertinence, prise en compte, prompt à exécuter). Mode d'emploi pour les IA : 00-hub/FICHES-HUB.md.`;
   return head + '\n\n' + doc.notes.map(n => {
     const titre = (n.titre || n.texte.split('\n')[0].slice(0, 70) || ctOf(n.type)[2]).replace(/\s+/g, ' ').trim();
-    return `## ${titre}\n\n\`${ctOf(n.type)[2]}\` · \`${csLabel(n.statut)}\` · ${n.date || today()}${n.pour ? ' · pour : ' + n.pour : ''} · id : ${n.id}\n\n${n.texte ? n.texte + '\n\n' : ''}`;
+    return `## ${titre}\n\n\`${ctOf(n.type)[2]}\` · \`${csLabel(n.statut)}\` · ${n.date || today()}${n.pour ? ' · pour : ' + n.pour : ''} · id : ${n.id}\n\n${n.texte ? mdEsc(n.texte) + '\n\n' : ''}${n.reponse ? reponseMd(n.reponse) : ''}`;
   }).join('').replace(/\n+$/, '\n');
 }
 const carnetOpen = doc => ((doc && doc.notes) || []).filter(n => n.statut === 'a-traiter' || n.statut === 'en-cours');
@@ -1030,7 +1086,7 @@ async function flushCarnet() {
       const doc = parseCarnet(cur && cur.text); muts.forEach(m => m(doc));
       try {
         await putFile(cPath(proj), b64(serializeCarnet(doc, proj)), cur && cur.sha, 'Hub copywriting · ' + proj + ' : carnet');
-        if (S.proj === proj) { S.carnet = doc; S.cPending.forEach(m => m(S.carnet)); S.carnets[proj] = S.carnet; }
+        if (S.proj === proj) { S.carnet = doc; S.cPending.forEach(m => m(S.carnet)); S.carnets[proj] = S.carnet; S.aiBlocked = false; refreshAi(); scheduleAnalyse(); }
         setSave('✓ Enregistré sur GitHub'); return;
       } catch (e) { if (e.status !== 409 && e.status !== 422) { S.cPending.unshift(...muts); setSave(''); toast(e.message, true); return; } }
     }
@@ -1068,7 +1124,8 @@ function carnetCard(n) {
       <select class="inp cst-${n.statut}" onchange="A.cStatut(this)" title="Statut">${CS.map(x => `<option value="${x[0]}"${x[0] === n.statut ? ' selected' : ''}>${esc(x[1])}</option>`).join('')}</select>
       <button class="mini" title="Modifier" onclick="A.cEdit(this)">✏️</button><button class="mini" title="Copier le texte" onclick="A.cCopy(this)">📋</button><button class="mini" title="Supprimer" onclick="A.cDel(this)">🗑</button></div>
     ${n.texte ? `<div class="cn-t">${esc(n.texte)}</div>` : ''}
-    <div class="cn-f"><span>${esc(n.date)}</span>${n.pour ? `<span>→ ${esc(pourLabel(n.pour))}</span>` : ''}</div></div>`;
+    <div class="cn-f"><span>${esc(n.date)}</span>${n.pour ? `<span>→ ${esc(pourLabel(n.pour))}</span>` : ''}</div>
+    ${reponseHtml(n)}</div>`;
 }
 function renderCarnetList() {
   const el = $('#clist'); if (!el) return;
@@ -1089,6 +1146,8 @@ function renderCarnet() {
       <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><select class="inp" id="c-pour" style="max-width:320px">${pourOptions('')}</select><span class="sp"></span><button class="btn pri" onclick="A.cAdd()">Ajouter au carnet</button></div>
       <div class="help" style="font-size:12px;color:var(--text3);margin-top:8px">Enregistré dans <code>${esc(cPath(S.proj))}</code> (hub-projets).</div>
     </div>
+    <div id="ai-banner" style="margin-top:14px">${aiBannerHtml()}</div>
+    ${execHtml()}
     <div class="cbar">
       <div class="tabs"><button class="${S.cf.statut === 'open' ? 'on' : ''}" onclick="A.cFilter('statut','open')">À traiter (${open})</button><button class="${S.cf.statut === 'done' ? 'on' : ''}" onclick="A.cFilter('statut','done')">Traitées (${closed})</button><button class="${S.cf.statut === 'all' ? 'on' : ''}" onclick="A.cFilter('statut','all')">Toutes (${all.length})</button></div>
       <select class="inp" onchange="A.cFilter('type',this.value)"><option value="">Tous les types</option>${CT.map(t => { const k = base.filter(n => n.type === t[0]).length; return k ? `<option value="${t[0]}"${S.cf.type === t[0] ? ' selected' : ''}>${t[1]} ${esc(t[2])} (${k})</option>` : ''; }).join('')}</select>
@@ -1096,7 +1155,109 @@ function renderCarnet() {
     </div>
     <div id="clist"></div></div>`;
   renderCarnetList();
+  scheduleAnalyse();
 }
+/* ---------------- réponses de Claude aux notes du carnet ---------------- */
+const EXEC_FILE = 'prompt-execution.md';
+const LS_AI = 'hc_ai';
+const aiCfg = () => { try { return Object.assign({ auto: true }, JSON.parse(localStorage.getItem(LS_AI) || '{}')); } catch (e) { return { auto: true }; } };
+const xPath = proj => proj + '/' + EXEC_FILE;
+const isOpen = n => n.statut === 'a-traiter' || n.statut === 'en-cours';
+const aiState = n => !n.reponse ? 'nouvelle' : n.reponse.version !== noteVersion(n) ? 'modifiee' : 'ok';
+const toAnalyse = doc => ((doc && doc.notes) || []).filter(n => isOpen(n) && aiState(n) !== 'ok');
+function parseExec(md) {
+  if (!md) return null;
+  const t = String(md).replace(/\r/g, '');
+  const d = /\b(\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2})?)\b/.exec(t);
+  const syn = /## Synthèse\s*\n([\s\S]*?)\n## /.exec(t);
+  const pr = /~~~text\n([\s\S]*?)\n~~~/.exec(t);
+  return { date: d ? d[1] : '', synthese: syn ? syn[1].trim() : '', prompt: pr ? pr[1] : '' };
+}
+async function buildContext() {
+  const pj = projetOf(S.hub), pre = S.proj + '/';
+  const parts = [];
+  parts.push(`Objectif : ${pj.objectif || '(non renseigné)'}`, `Étape en cours : ${PHASES[phaseIdx(pj.etape)].nom} (${phaseIdx(pj.etape) + 1}/${PHASES.length})${pj.echeance ? ' · échéance ' + pj.echeance : ''}`);
+  const want = [['00-hub/identite.md', 'Identité de la marque et du porteur de projet'], [pre + 'README.md', 'README du projet'], [pre + 'decisions.md', 'Décisions VERROUILLÉES (decisions.md)']];
+  const got = await Promise.all(want.map(w => S.tree.some(e => e.path === w[0]) ? readText(w[0]).catch(() => null) : null));
+  got.forEach((g, k) => { if (g && g.text.trim()) parts.push(`\n## ${want[k][1]}\n${g.text.slice(0, 15000)}`); });
+  parts.push('\n## Fichier gestion-projet.md (cadrage et recherche)\n' + serializeGestion(JSON.parse(JSON.stringify(S.gestion)), S.proj).slice(0, 30000));
+  const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
+  parts.push('\n## Contenus du projet (chemin · catégorie · statut · résumé)');
+  items.forEach(x => parts.push(`- ${pre}${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'tunnel, ' + etapeLabel(x.i.etape || '—') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'à affecter'} · ${statutLabel(x.i.statut)}${x.i.nom ? ' · « ' + x.i.nom + ' »' : ''}${x.i.resume ? ' · ' + x.i.resume : ''}${x.i.promesse ? ' · promesse : ' + x.i.promesse : ''}`));
+  const others = S.carnet.notes.map(n => `- [${ctOf(n.type)[2]} · ${csLabel(n.statut)}] ${n.titre}`).join('\n');
+  parts.push('\n## Toutes les notes du carnet (pour repérer les doublons)\n' + others);
+  return parts.join('\n');
+}
+function scheduleAnalyse(delay = 4000) {
+  clearTimeout(S.aiTimer);
+  if (!aiCfg().auto || S.aiBlocked || !S.proj || !toAnalyse(S.carnet).some(n => S.aiTried[n.id] !== noteVersion(n))) return;
+  S.aiTimer = setTimeout(() => runAnalyse(true), delay);
+}
+async function runAnalyse(auto) {
+  clearTimeout(S.aiTimer);
+  if (S.aiRunning) return;
+  if (S.cedit || (S.view === 'carnet' && $('#c-texte') && $('#c-texte').value.trim() && auto)) return scheduleAnalyse(6000);
+  await flushCarnet();
+  const proj = S.proj, todo = toAnalyse(S.carnet).filter(n => !auto || S.aiTried[n.id] !== noteVersion(n)).slice(0, 25);
+  if (!todo.length) { if (!auto) toast('Aucune note nouvelle ou modifiée'); return; }
+  const versions = {}; todo.forEach(n => { versions[n.id] = noteVersion(n); S.aiTried[n.id] = versions[n.id]; });
+  const deja = S.carnet.notes.filter(n => isOpen(n) && aiState(n) === 'ok' && n.reponse.prise !== 'ne-pas-retenir');
+  S.aiRunning = true; S.aiError = null; refreshAi();
+  try {
+    const contexte = await buildContext() + (deja.length ? '\n\n## Notes ouvertes déjà analysées (à intégrer au prompt global si retenues)\n' +
+      deja.map(n => `- ${n.titre} (${lblOf(PRISE, n.reponse.prise)}${n.reponse.ou ? ', ' + n.reponse.ou : ''}) : ${(n.reponse.prompt || n.reponse.analyse).replace(/\s+/g, ' ').slice(0, 700)}`).join('\n') : '');
+    const r = await fetch('/api/analyse', { method: 'POST', headers: { 'content-type': 'application/json', 'x-gh-token': cfg().token },
+      body: JSON.stringify({ repo: cfg().repo, proj, contexte, notes: todo.map(n => ({ id: n.id, type: ctOf(n.type)[2], titre: n.titre, texte: n.texte, pour: n.pour ? n.pour + ' (' + pourLabel(n.pour) + ')' : '', etat: aiState(n), ancienne: n.reponse ? n.reponse.analyse : '' })) }) });
+    let d = {}; try { d = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error(d.error || (r.status === 404 ? 'Service d’analyse introuvable : il n’est disponible que sur hub-copyrighting.vercel.app' : 'Erreur ' + r.status));
+    const res = (d.result && d.result.reponses) || [], date = today();
+    if (S.proj !== proj) return;
+    cchange(doc => res.forEach(x => {
+      const n = cFind(doc, x.id); if (!n || !versions[x.id]) return;
+      n.reponse = { auteur: 'Claude', date, version: versions[x.id], pertinence: x.pertinence, prise: x.prise_en_compte, ou: x.ou || '', analyse: x.analyse || '', prompt: x.prompt || '' };
+    }));
+    await flushCarnet();
+    if (d.result && d.result.prompt_global) {
+      const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Paris' }).slice(0, 16);
+      const md = `# Prompt d'exécution — ${proj}\n\n> Préparé par Claude le ${stamp} à partir des notes ouvertes du carnet (${cPath(proj)}). Remplacé à chaque nouvelle analyse.\n\n## Synthèse\n\n${(d.result.synthese || '').trim()}\n\n## Prompt à exécuter\n\n~~~text\n${d.result.prompt_global.trim().replace(/^~~~/gm, '\u00a0~~~')}\n~~~\n`;
+      const cur = await readText(xPath(proj));
+      await putFile(xPath(proj), b64(md), cur && cur.sha, 'Hub copywriting · ' + proj + ' : prompt d’exécution');
+      if (S.proj === proj) S.exec = parseExec(md);
+    }
+    toast('Claude a répondu à ' + res.length + ' note(s)');
+  } catch (e) {
+    S.aiError = e.message; S.aiBlocked = true;
+    if (!auto) toast(e.message, true);
+  } finally {
+    S.aiRunning = false;
+    if (S.view === 'carnet' && !S.cedit) renderCarnet(); else refreshAi();
+  }
+}
+function aiBannerHtml() {
+  const pend = toAnalyse(S.carnet), auto = aiCfg().auto;
+  if (S.aiRunning) return `<div class="ai-b run"><span class="spin"></span> Claude lit le projet et répond aux notes…</div>`;
+  if (S.aiError) return `<div class="ai-b err">⚠️ ${esc(S.aiError)}<span class="sp"></span><button class="btn sm" onclick="A.aiRun()">Réessayer</button></div>`;
+  if (pend.length) return `<div class="ai-b">🤖 ${pend.length} note(s) nouvelle(s) ou modifiée(s)${auto ? ' : Claude va y répondre dans quelques secondes' : ''}.<span class="sp"></span><button class="btn sm pri" onclick="A.aiRun()">Faire répondre Claude maintenant</button></div>`;
+  return carnetOpen(S.carnet).length ? `<div class="ai-b ok">✓ Claude a répondu à toutes les notes ouvertes.</div>` : '';
+}
+function execHtml() {
+  const x = S.exec, c = cfg(); if (!x || !x.prompt) return '';
+  return `<details class="box exec"${S.execOpen ? ' open' : ''} ontoggle="S.execOpen=this.open"><summary><b>⚡ Prompt d’exécution</b> <span style="color:var(--text3);font-size:12.5px">préparé par Claude${x.date ? ' le ' + esc(x.date) : ''}</span></summary>
+    ${x.synthese ? `<div class="cn-t" style="margin:10px 0">${esc(x.synthese)}</div>` : ''}
+    <pre class="prompt">${esc(x.prompt)}</pre>
+    <div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri sm" onclick="navigator.clipboard.writeText(S.exec.prompt).then(()=>toast('Prompt copié'))">📋 Copier le prompt</button>
+    <a class="btn sm ghost" href="https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(xPath(S.proj))}" target="_blank" rel="noopener">GitHub ↗</a></div></details>`;
+}
+function refreshAi() { const b = $('#ai-banner'); if (b) b.innerHTML = aiBannerHtml(); }
+function reponseHtml(n) {
+  const st = aiState(n), r = n.reponse;
+  const badge = !isOpen(n) ? '' : st === 'nouvelle' ? '<div class="ai-tag">🆕 En attente de la réponse de Claude</div>' : st === 'modifiee' ? '<div class="ai-tag">✏️ Note modifiée : nouvelle réponse de Claude en attente</div>' : '';
+  if (!r) return badge;
+  return badge + `<details class="rep"${isOpen(n) && st === 'ok' ? ' open' : ''}><summary>🤖 <b>Claude</b> · <span class="pt pt-${esc(r.pertinence)}">${esc(lblOf(PERT, r.pertinence))}</span> · ${esc(lblOf(PRISE, r.prise))}${r.ou ? ' · ' + esc(r.ou) : ''} <span style="color:var(--text3)">· ${esc(r.date)}</span></summary>
+    ${r.analyse ? `<div class="cn-t">${esc(r.analyse)}</div>` : ''}
+    ${r.prompt ? `<div style="display:flex;align-items:center;gap:8px;margin-top:10px"><b style="font-size:12.5px">Prompt à exécuter</b><button class="mini" onclick="A.cCopyPrompt(this)">📋 Copier</button></div><pre class="prompt">${esc(r.prompt)}</pre>` : ''}</details>`;
+}
+
 function carnetBrief(list) {
   const pj = projetOf(S.hub);
   const lines = [`Projet : ${S.proj} (dépôt ${cfg().repo}).`, pj.objectif ? 'Objectif : ' + pj.objectif : '', '',
@@ -1114,6 +1275,7 @@ function carnetBrief(list) {
   list.forEach(n => {
     const t = ctOf(n.type);
     lines.push(`## ${n.titre}`, `${t[1]} ${t[2]} · ${csLabel(n.statut)}${n.date ? ' · ' + n.date : ''}${n.pour ? ' · pour : ' + n.pour + ' (' + pourLabel(n.pour) + ')' : ''} · id : ${n.id}`, '', n.texte || '(pas de texte)', '');
+    if (n.reponse && aiState(n) === 'ok') lines.push(`Avis de Claude : pertinence ${lblOf(PERT, n.reponse.pertinence).toLowerCase()}, ${lblOf(PRISE, n.reponse.prise).toLowerCase()}${n.reponse.ou ? ' (' + n.reponse.ou + ')' : ''}. ${n.reponse.analyse.replace(/\s+/g, ' ')}`, n.reponse.prompt ? 'Prompt proposé par Claude :\n' + n.reponse.prompt : '', '');
   });
   return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
@@ -1389,7 +1551,7 @@ Notes rapides du porteur de projet, à traiter plus tard par une IA : idées, co
 - Une note = un titre « ## », suivi d'une ligne de métadonnées : \`Type\` · \`Statut\` · date · pour : fichier visé (facultatif) · id : identifiant. Puis le texte.
 - Statuts : \`À traiter\`, \`En cours\`, \`Traitée\`, \`Écartée\`.
 - Pour traiter une note : fais le travail demandé (en t'appuyant sur gestion-projet.md), range le résultat au bon endroit (page, produit, rubrique de gestion-projet.md, ou propositions), puis passe la note en \`Traitée\` et ajoute à la fin de son texte une ligne « → Traité par [ton nom] le AAAA-MM-JJ : [où est le résultat] ».
-- Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).
+- Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).\n- Sous une note, le bloc « ### Réponse de Claude » est l'analyse de Claude (pertinence, prise en compte, où, prompt à exécuter) : ne le modifie pas ; si tu exécutes son prompt, signale-le dans la ligne « → Traité par… ».\n- \`<projet>/prompt-execution.md\` contient le prompt d'exécution global préparé par Claude à partir des notes ouvertes : c'est le plan de travail prioritaire.
 
 ## Avancement du projet
 La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : cadrage, recherche, produits, tunnel, relecture, lancement, optimisation), l'objectif, l'échéance et les tâches de chaque étape (\`taches\`, avec \`fait: true\` quand elles sont cochées). Une IA s'en sert pour savoir où en est le projet et proposer la suite ; elle ne la modifie pas.
@@ -1422,6 +1584,13 @@ const A = {
     const id = el.closest('[data-id]').dataset.id;
     if (!confirm('Supprimer cette note du carnet ?\n(Pour la garder sans la traiter, choisis plutôt le statut « Écartée ».)')) return;
     cchange(d => { d.notes = d.notes.filter(n => n.id !== id); }); renderCarnet();
+  },
+  aiRun() { S.aiBlocked = false; S.aiError = null; runAnalyse(false); },
+  cCopyPrompt(el) { const n = cFind(S.carnet, el.closest('[data-id]').dataset.id); if (n && n.reponse) navigator.clipboard.writeText(n.reponse.prompt).then(() => toast('Prompt copié')); },
+  aiAuto(v) { const c = aiCfg(); c.auto = v; localStorage.setItem(LS_AI, JSON.stringify(c)); toast(v ? 'Réponses automatiques activées' : 'Réponses automatiques désactivées'); },
+  async aiTest() {
+    try { const r = await fetch('/api/analyse'); const d = await r.json(); toast(d.ok ? 'Service d’analyse en ligne (' + d.acces + ')' : 'Réponse inattendue', !d.ok); }
+    catch (e) { toast('Service d’analyse injoignable : il n’existe que sur hub-copyrighting.vercel.app', true); }
   },
   cFilter(k, v) { S.cf[k] = v; renderCarnet(); },
   cBrief() {
@@ -1612,6 +1781,10 @@ const A = {
       <div class="fld"><label>Token GitHub</label><input class="inp" type="password" id="s-tok" placeholder="${c.token ? '•••••• (laisser vide pour garder)' : 'github_pat_…'}"></div></div>
       <div class="fld"><label>Convention pour les IA</label><div class="help" style="margin-bottom:6px">Installe <code>00-hub/FICHES-HUB.md</code> dans le dépôt : il explique aux IA comment déposer la fiche d’un fichier (balises <code>hub:</code> ou hub.json) et lire tes notes.</div>
         <button class="btn sm" onclick="A.installConvention()">Installer / mettre à jour FICHES-HUB.md</button> <button class="btn sm ghost" onclick="showText('FICHES-HUB.md', FICHES_MD)">Voir le texte</button></div>
+      <div class="fld"><label>Réponses de Claude aux notes du carnet</label>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:400;color:var(--text)"><input type="checkbox" ${aiCfg().auto ? 'checked' : ''} onchange="A.aiAuto(this.checked)"> Répondre automatiquement aux notes nouvelles ou modifiées</label>
+        <div class="help" style="margin:4px 0 6px">Claude (via Vercel AI Gateway) lit le projet sur GitHub et répond sous chaque note. Chaque analyse coûte quelques centimes de crédits AI Gateway.</div>
+        <button class="btn sm" onclick="A.aiTest()">Tester le service</button></div>
       <div class="fld"><label>Ancien outil</label><a href="copyfunnel-dashboard.html" target="_blank">Ancien tableau de bord CopyFunnel ↗</a> <span class="help">(Brevo, WordPress, génération de tunnel)</span></div>
       <div class="foot">${c.token ? '<button class="btn ghost danger" onclick="A.forget()" style="margin-right:auto">Oublier le token</button>' : ''}<button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.saveSettings()">Enregistrer</button></div></div></div>`;
   },

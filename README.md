@@ -18,10 +18,14 @@ Outil de gestion des contenus de copywriting : https://hub-copyrighting.vercel.a
 - **Brief IA** : copie la fiche et les notes à traiter, prêtes à coller dans une autre IA.
 - **Parcourir** le tunnel page par page.
 - **Carnet** (par projet) : capture rapide de notes à faire traiter plus tard par une IA (idée, contenu, promesse, accroche, paragraphe de vente, objection, verbatim), avec statut (à traiter, en cours, traitée, écartée), fichier visé, filtres et recherche. Enregistré dans `<projet>/carnet.md` (hub-projets). Bouton « Brief IA » pour faire traiter les notes ouvertes.
+- **Réponses de Claude aux notes** : le hub repère les notes nouvelles ou modifiées (empreinte du contenu) et les envoie à Claude, avec le contexte du projet (objectif, étape, gestion-projet.md, decisions.md, identité, contenus). Claude répond sous chaque note dans `carnet.md` (pertinence, prise en compte, où l'appliquer, prompt à exécuter) et écrit un prompt d'exécution global dans `<projet>/prompt-execution.md`. Réponse automatique (désactivable dans ⚙︎ Réglages) ou bouton « Faire répondre Claude ».
 - Thème clair par défaut, sombre en option.
 
 ## Où sont les infos
 `<projet>/hub.json` : la clé `projet` (étape en cours, objectif, échéance, tâches) et une entrée par fichier (clé = chemin depuis le dossier projet). Les IA fournissent les infos de base d'une page HTML avec des balises `<meta name="hub:…">` : voir `00-hub/FICHES-HUB.md` dans hub-projets (installable depuis ⚙︎ Réglages). Les anciens `produits.json` et `tunnel.json` sont repris comme valeurs par défaut.
+
+## Service d'analyse (Vercel)
+`api/analyse.mjs` : fonction Vercel qui appelle Claude via Vercel AI Gateway (authentification OIDC automatique ; crédits AI Gateway nécessaires). Variables facultatives : `ANTHROPIC_API_KEY` (appel direct à l'API Anthropic), `AI_GATEWAY_API_KEY`, `HUB_MODEL` (défaut `anthropic/claude-sonnet-5.5`), `HUB_GH_OWNER`. Un appel n'est accepté que si le token GitHub envoyé a les droits d'écriture sur le dépôt.
 
 ## Token
 Token GitHub fine-grained limité à `hub-projets`, permission Contents : Read and write. Il reste dans le navigateur (clé `cf_gh_cfg`, la même que l'ancien tableau de bord).
