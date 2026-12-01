@@ -1159,8 +1159,12 @@ function renderCarnet() {
 }
 /* ---------------- réponses de Claude aux notes du carnet ---------------- */
 const EXEC_FILE = 'prompt-execution.md';
-const LS_AI = 'hc_ai';
-const aiCfg = () => { try { return Object.assign({ auto: true }, JSON.parse(localStorage.getItem(LS_AI) || '{}')); } catch (e) { return { auto: true }; } };
+// Mode « manuel » (par défaut, gratuit) : le hub prépare la demande, tu la colles dans ta conversation Claude
+// (abonnement), puis tu recolles la réponse. Mode « api » : appel automatique via Vercel AI Gateway (payant).
+const LS_AI = 'hc_ai2';
+const aiCfg = () => { try { return Object.assign({ mode: 'manuel' }, JSON.parse(localStorage.getItem(LS_AI) || '{}')); } catch (e) { return { mode: 'manuel' }; } };
+const aiApi = () => aiCfg().mode === 'api';
+const reqKey = proj => 'hc_ai_req_' + proj;
 const xPath = proj => proj + '/' + EXEC_FILE;
 const isOpen = n => n.statut === 'a-traiter' || n.statut === 'en-cours';
 const aiState = n => !n.reponse ? 'nouvelle' : n.reponse.version !== noteVersion(n) ? 'modifiee' : 'ok';
@@ -1188,43 +1192,106 @@ async function buildContext() {
   parts.push('\n## Toutes les notes du carnet (pour repérer les doublons)\n' + others);
   return parts.join('\n');
 }
+// Consignes données à Claude (identiques en mode manuel et en mode API).
+const AI_SYSTEM = `Tu es le directeur copywriting du porteur de projet : un copywriter francophone spécialisé en direct response (pages de vente, tunnels, emails, produits digitaux).
+Il note rapidement dans le « carnet » de chaque projet des idées, contenus, promesses, accroches, paragraphes de vente, objections et verbatims. Ton travail : répondre à chaque note nouvelle ou modifiée.
+
+Pour chaque note :
+1. Juge sa pertinence pour CE projet, à partir du contexte fourni (objectif, étape en cours, cadrage, recherche, décisions verrouillées, contenus existants, identité de la marque). Sois franc : une note peut être hors sujet, redondante ou risquée.
+2. Dis dans quelle mesure la prendre en compte : telle quelle, à adapter (dis comment), plus tard (dis à quelle étape), ou à ne pas retenir (dis pourquoi).
+3. Dis où l'appliquer : fichier précis (chemin), rubrique de gestion-projet.md, ou nouvelle page / nouveau produit.
+4. Écris le prompt à exécuter : une consigne autonome, prête à coller dans une IA qui a accès au dépôt GitHub du projet. Elle dit quoi lire, quoi produire, où l'écrire, et les contraintes (ton, promesses interdites, décisions verrouillées). Pas de prompt si la note n'est pas retenue.
+
+Puis écris un prompt d'exécution global : il regroupe, par ordre de priorité, le travail tiré des notes retenues (y compris les notes déjà analysées listées dans le contexte) pour faire avancer le projet : améliorer les contenus, le tunnel, les produits, en tenant compte de l'étape en cours. Il doit être exécutable tel quel par une IA.
+
+Règles : respecte les décisions verrouillées (decisions.md) ; si une note les contredit, dis-le. Aucune promesse médicale, thérapeutique, scientifique ou de revenus non prouvée. Distingue ce qui est sûr de ce qui est une hypothèse à tester (A/B). Français, ton direct, phrases courtes.`;
+
+async function prepareAnalyse(onlyFresh) {
+  await flushCarnet();
+  const proj = S.proj, todo = toAnalyse(S.carnet).filter(n => !onlyFresh || S.aiTried[n.id] !== noteVersion(n)).slice(0, 25);
+  if (!todo.length) return null;
+  const versions = {}; todo.forEach(n => { versions[n.id] = noteVersion(n); });
+  const deja = S.carnet.notes.filter(n => isOpen(n) && aiState(n) === 'ok' && n.reponse.prise !== 'ne-pas-retenir');
+  const contexte = await buildContext() + (deja.length ? '\n\n## Notes ouvertes déjà analysées (à intégrer au prompt global si retenues)\n' +
+    deja.map(n => `- ${n.titre} (${lblOf(PRISE, n.reponse.prise)}${n.reponse.ou ? ', ' + n.reponse.ou : ''}) : ${(n.reponse.prompt || n.reponse.analyse).replace(/\s+/g, ' ').slice(0, 700)}`).join('\n') : '');
+  const notes = todo.map(n => ({ id: n.id, type: ctOf(n.type)[2], titre: n.titre, texte: n.texte, pour: n.pour ? n.pour + ' (' + pourLabel(n.pour) + ')' : '', etat: aiState(n), ancienne: n.reponse ? n.reponse.analyse : '' }));
+  return { proj, todo, versions, contexte, notes };
+}
+function manualPrompt(req) {
+  const list = req.notes.map(n => [`<note id="${n.id}">`, `Type : ${n.type}`, `Titre : ${n.titre || ''}`, n.pour ? `Vise : ${n.pour}` : 'Vise : tout le projet',
+    n.etat === 'modifiee' ? 'État : modifiée depuis ta dernière réponse' + (n.ancienne ? ` (ta réponse précédente : ${n.ancienne.replace(/\s+/g, ' ').slice(0, 600)})` : '') : 'État : nouvelle', '', n.texte || '', '</note>'].join('\n')).join('\n\n');
+  return `${AI_SYSTEM}
+
+Projet : ${req.proj} (dépôt ${cfg().repo})
+
+<contexte_du_projet>
+${req.contexte.slice(0, 120000)}
+</contexte_du_projet>
+
+Notes à traiter (${req.notes.length}) :
+
+${list}
+
+FORMAT DE RÉPONSE (obligatoire) : réponds uniquement avec un bloc de code json, sans texte autour, de cette forme :
+\`\`\`json
+{
+  "reponses": [
+    { "id": "id de la note, recopié exactement", "pertinence": "forte | moyenne | faible | hors-sujet", "prise_en_compte": "telle-quelle | a-adapter | plus-tard | ne-pas-retenir", "ou": "où l'appliquer", "analyse": "3 à 6 phrases", "prompt": "prompt autonome prêt à exécuter (vide si ne-pas-retenir)" }
+  ],
+  "synthese": "3 à 5 lignes",
+  "prompt_global": "prompt d'exécution global, priorisé"
+}
+\`\`\`
+Une entrée par note. Dans les textes, écris les retours à la ligne avec \\n.`;
+}
+function parsePasted(txt) {
+  let t = String(txt || '').trim();
+  const m = /```(?:json)?\s*\n([\s\S]*?)\n```/.exec(t); if (m) t = m[1];
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a === -1 || b <= a) throw new Error('Pas de JSON trouvé dans la réponse collée.');
+  let d; try { d = JSON.parse(t.slice(a, b + 1)); } catch (e) { throw new Error('La réponse collée n’est pas un JSON valide : demande à Claude de renvoyer uniquement le bloc json. (' + e.message + ')'); }
+  if (!Array.isArray(d.reponses)) throw new Error('La réponse ne contient pas de liste « reponses ».');
+  return d;
+}
+// Enregistre les réponses sous les notes (carnet.md) et le prompt global (prompt-execution.md).
+async function applyResult(proj, versions, result) {
+  const res = (result.reponses || []).filter(x => x && versions[x.id]), date = today();
+  const norm = (v, list) => list.some(x => x[0] === v) ? v : fromLabel(list, String(v || ''), '');
+  cchange(doc => res.forEach(x => {
+    const n = cFind(doc, x.id); if (!n) return;
+    n.reponse = { auteur: 'Claude', date, version: versions[x.id], pertinence: norm(x.pertinence, PERT), prise: norm(x.prise_en_compte || x.prise, PRISE), ou: x.ou || '', analyse: x.analyse || '', prompt: x.prompt || '' };
+  }));
+  await flushCarnet();
+  if (result.prompt_global) {
+    const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Paris' }).slice(0, 16);
+    const md = `# Prompt d'exécution — ${proj}\n\n> Préparé par Claude le ${stamp} à partir des notes ouvertes du carnet (${cPath(proj)}). Remplacé à chaque nouvelle analyse.\n\n## Synthèse\n\n${String(result.synthese || '').trim()}\n\n## Prompt à exécuter\n\n~~~text\n${String(result.prompt_global).trim().replace(/^~~~/gm, ' ~~~')}\n~~~\n`;
+    const cur = await readText(xPath(proj));
+    await putFile(xPath(proj), b64(md), cur && cur.sha, 'Hub copywriting · ' + proj + ' : prompt d’exécution');
+    if (S.proj === proj) S.exec = parseExec(md);
+  }
+  return res.length;
+}
 function scheduleAnalyse(delay = 4000) {
   clearTimeout(S.aiTimer);
-  if (!aiCfg().auto || S.aiBlocked || !S.proj || !toAnalyse(S.carnet).some(n => S.aiTried[n.id] !== noteVersion(n))) return;
+  if (!aiApi() || S.aiBlocked || !S.proj || !toAnalyse(S.carnet).some(n => S.aiTried[n.id] !== noteVersion(n))) return;
   S.aiTimer = setTimeout(() => runAnalyse(true), delay);
 }
 async function runAnalyse(auto) {
   clearTimeout(S.aiTimer);
   if (S.aiRunning) return;
   if (S.cedit || (S.view === 'carnet' && $('#c-texte') && $('#c-texte').value.trim() && auto)) return scheduleAnalyse(6000);
-  await flushCarnet();
-  const proj = S.proj, todo = toAnalyse(S.carnet).filter(n => !auto || S.aiTried[n.id] !== noteVersion(n)).slice(0, 25);
-  if (!todo.length) { if (!auto) toast('Aucune note nouvelle ou modifiée'); return; }
-  const versions = {}; todo.forEach(n => { versions[n.id] = noteVersion(n); S.aiTried[n.id] = versions[n.id]; });
-  const deja = S.carnet.notes.filter(n => isOpen(n) && aiState(n) === 'ok' && n.reponse.prise !== 'ne-pas-retenir');
   S.aiRunning = true; S.aiError = null; refreshAi();
   try {
-    const contexte = await buildContext() + (deja.length ? '\n\n## Notes ouvertes déjà analysées (à intégrer au prompt global si retenues)\n' +
-      deja.map(n => `- ${n.titre} (${lblOf(PRISE, n.reponse.prise)}${n.reponse.ou ? ', ' + n.reponse.ou : ''}) : ${(n.reponse.prompt || n.reponse.analyse).replace(/\s+/g, ' ').slice(0, 700)}`).join('\n') : '');
+    const req = await prepareAnalyse(auto);
+    if (!req) { if (!auto) toast('Aucune note nouvelle ou modifiée'); return; }
+    Object.keys(req.versions).forEach(id => { S.aiTried[id] = req.versions[id]; });
     const r = await fetch('/api/analyse', { method: 'POST', headers: { 'content-type': 'application/json', 'x-gh-token': cfg().token },
-      body: JSON.stringify({ repo: cfg().repo, proj, contexte, notes: todo.map(n => ({ id: n.id, type: ctOf(n.type)[2], titre: n.titre, texte: n.texte, pour: n.pour ? n.pour + ' (' + pourLabel(n.pour) + ')' : '', etat: aiState(n), ancienne: n.reponse ? n.reponse.analyse : '' })) }) });
+      body: JSON.stringify({ repo: cfg().repo, proj: req.proj, contexte: req.contexte, notes: req.notes }) });
     let d = {}; try { d = await r.json(); } catch (e) {}
     if (!r.ok) throw new Error(d.error || (r.status === 404 ? 'Service d’analyse introuvable : il n’est disponible que sur hub-copyrighting.vercel.app' : 'Erreur ' + r.status));
-    const res = (d.result && d.result.reponses) || [], date = today();
-    if (S.proj !== proj) return;
-    cchange(doc => res.forEach(x => {
-      const n = cFind(doc, x.id); if (!n || !versions[x.id]) return;
-      n.reponse = { auteur: 'Claude', date, version: versions[x.id], pertinence: x.pertinence, prise: x.prise_en_compte, ou: x.ou || '', analyse: x.analyse || '', prompt: x.prompt || '' };
-    }));
-    await flushCarnet();
-    if (d.result && d.result.prompt_global) {
-      const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Paris' }).slice(0, 16);
-      const md = `# Prompt d'exécution — ${proj}\n\n> Préparé par Claude le ${stamp} à partir des notes ouvertes du carnet (${cPath(proj)}). Remplacé à chaque nouvelle analyse.\n\n## Synthèse\n\n${(d.result.synthese || '').trim()}\n\n## Prompt à exécuter\n\n~~~text\n${d.result.prompt_global.trim().replace(/^~~~/gm, '\u00a0~~~')}\n~~~\n`;
-      const cur = await readText(xPath(proj));
-      await putFile(xPath(proj), b64(md), cur && cur.sha, 'Hub copywriting · ' + proj + ' : prompt d’exécution');
-      if (S.proj === proj) S.exec = parseExec(md);
-    }
-    toast('Claude a répondu à ' + res.length + ' note(s)');
+    if (S.proj !== req.proj) return;
+    const k = await applyResult(req.proj, req.versions, d.result || {});
+    toast('Claude a répondu à ' + k + ' note(s)');
   } catch (e) {
     S.aiError = e.message; S.aiBlocked = true;
     if (!auto) toast(e.message, true);
@@ -1234,10 +1301,17 @@ async function runAnalyse(auto) {
   }
 }
 function aiBannerHtml() {
-  const pend = toAnalyse(S.carnet), auto = aiCfg().auto;
-  if (S.aiRunning) return `<div class="ai-b run"><span class="spin"></span> Claude lit le projet et répond aux notes…</div>`;
+  const pend = toAnalyse(S.carnet);
+  let saved = null; try { saved = JSON.parse(localStorage.getItem(reqKey(S.proj)) || 'null'); } catch (e) {}
+  if (S.aiRunning) return `<div class="ai-b run"><span class="spin"></span> ${aiApi() ? 'Claude lit le projet et répond aux notes…' : 'Préparation de la demande…'}</div>`;
   if (S.aiError) return `<div class="ai-b err">⚠️ ${esc(S.aiError)}<span class="sp"></span><button class="btn sm" onclick="A.aiRun()">Réessayer</button></div>`;
-  if (pend.length) return `<div class="ai-b">🤖 ${pend.length} note(s) nouvelle(s) ou modifiée(s)${auto ? ' : Claude va y répondre dans quelques secondes' : ''}.<span class="sp"></span><button class="btn sm pri" onclick="A.aiRun()">Faire répondre Claude maintenant</button></div>`;
+  if (!aiApi()) {
+    const paste = saved ? `<button class="btn sm${pend.length ? '' : ' pri'}" onclick="A.aiPaste()">② Coller la réponse de Claude</button>` : '';
+    if (pend.length) return `<div class="ai-b">🤖 ${pend.length} note(s) nouvelle(s) ou modifiée(s).<span class="sp"></span><button class="btn sm pri" onclick="A.aiCopy()">① Copier la demande pour Claude</button>${paste}</div>`;
+    if (saved) return `<div class="ai-b">🤖 Demande envoyée à Claude le ${esc(saved.date)} : colle sa réponse ici.<span class="sp"></span>${paste}</div>`;
+    return carnetOpen(S.carnet).length ? `<div class="ai-b ok">✓ Claude a répondu à toutes les notes ouvertes.</div>` : '';
+  }
+  if (pend.length) return `<div class="ai-b">🤖 ${pend.length} note(s) nouvelle(s) ou modifiée(s) : Claude va y répondre dans quelques secondes.<span class="sp"></span><button class="btn sm pri" onclick="A.aiRun()">Faire répondre Claude maintenant</button></div>`;
   return carnetOpen(S.carnet).length ? `<div class="ai-b ok">✓ Claude a répondu à toutes les notes ouvertes.</div>` : '';
 }
 function execHtml() {
@@ -1587,7 +1661,41 @@ const A = {
   },
   aiRun() { S.aiBlocked = false; S.aiError = null; runAnalyse(false); },
   cCopyPrompt(el) { const n = cFind(S.carnet, el.closest('[data-id]').dataset.id); if (n && n.reponse) navigator.clipboard.writeText(n.reponse.prompt).then(() => toast('Prompt copié')); },
-  aiAuto(v) { const c = aiCfg(); c.auto = v; localStorage.setItem(LS_AI, JSON.stringify(c)); toast(v ? 'Réponses automatiques activées' : 'Réponses automatiques désactivées'); },
+  aiMode(v) { const c = aiCfg(); c.mode = v; localStorage.setItem(LS_AI, JSON.stringify(c)); S.aiError = null; S.aiBlocked = false; toast(v === 'api' ? 'Réponses automatiques via Vercel AI Gateway (payant)' : 'Réponses via ta conversation Claude (gratuit)'); },
+  async aiCopy() {
+    S.aiRunning = true; refreshAi();
+    try {
+      const req = await prepareAnalyse(false);
+      if (!req) return toast('Aucune note nouvelle ou modifiée');
+      const text = manualPrompt(req);
+      localStorage.setItem(reqKey(req.proj), JSON.stringify({ versions: req.versions, date: new Date().toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) }));
+      try { await navigator.clipboard.writeText(text); toast('Demande copiée : colle-la dans une conversation Claude'); }
+      catch (e) { showText('Demande pour Claude (copie-la)', text); }
+      window.open('https://claude.ai/new', '_blank', 'noopener');
+    } catch (e) { toast(e.message, true); }
+    finally { S.aiRunning = false; refreshAi(); }
+  },
+  aiPaste() {
+    $('#modal-root').innerHTML = `<div class="ov" onclick="if(event.target===this)A.close()"><div class="modal"><h2>Coller la réponse de Claude</h2>
+      <div class="help" style="font-size:12.5px;color:var(--text2);margin-bottom:8px">Copie toute la réponse de Claude (le bloc json) et colle-la ici. Le hub l’enregistre sous chaque note et met à jour le prompt d’exécution.</div>
+      <textarea class="inp" id="ai-paste" rows="14" style="font-family:ui-monospace,Menlo,monospace;font-size:12.5px" placeholder="{ &quot;reponses&quot;: [ … ] }"></textarea>
+      <div class="foot"><button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.aiPasteSave()">Enregistrer les réponses</button></div></div></div>`;
+    $('#ai-paste').focus();
+  },
+  async aiPasteSave() {
+    const proj = S.proj; let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(reqKey(proj)) || 'null'); } catch (e) {}
+    try {
+      const d = parsePasted($('#ai-paste').value);
+      // Sans demande en mémoire (autre appareil), on accepte les notes encore ouvertes à leur version actuelle.
+      const versions = saved ? saved.versions : Object.fromEntries(toAnalyse(S.carnet).map(n => [n.id, noteVersion(n)]));
+      const k = await applyResult(proj, versions, d);
+      if (!k) return toast('Aucune réponse ne correspond aux notes envoyées (ids différents ?)', true);
+      localStorage.removeItem(reqKey(proj));
+      A.close(); toast('Réponses de Claude enregistrées pour ' + k + ' note(s)');
+      if (S.view === 'carnet') renderCarnet();
+    } catch (e) { toast(e.message, true); }
+  },
   async aiTest() {
     try { const r = await fetch('/api/analyse'); const d = await r.json(); toast(d.ok ? 'Service d’analyse en ligne (' + d.acces + ')' : 'Réponse inattendue', !d.ok); }
     catch (e) { toast('Service d’analyse injoignable : il n’existe que sur hub-copyrighting.vercel.app', true); }
@@ -1782,9 +1890,9 @@ const A = {
       <div class="fld"><label>Convention pour les IA</label><div class="help" style="margin-bottom:6px">Installe <code>00-hub/FICHES-HUB.md</code> dans le dépôt : il explique aux IA comment déposer la fiche d’un fichier (balises <code>hub:</code> ou hub.json) et lire tes notes.</div>
         <button class="btn sm" onclick="A.installConvention()">Installer / mettre à jour FICHES-HUB.md</button> <button class="btn sm ghost" onclick="showText('FICHES-HUB.md', FICHES_MD)">Voir le texte</button></div>
       <div class="fld"><label>Réponses de Claude aux notes du carnet</label>
-        <label style="display:flex;gap:8px;align-items:center;font-weight:400;color:var(--text)"><input type="checkbox" ${aiCfg().auto ? 'checked' : ''} onchange="A.aiAuto(this.checked)"> Répondre automatiquement aux notes nouvelles ou modifiées</label>
-        <div class="help" style="margin:4px 0 6px">Claude (via Vercel AI Gateway) lit le projet sur GitHub et répond sous chaque note. Chaque analyse coûte quelques centimes de crédits AI Gateway.</div>
-        <button class="btn sm" onclick="A.aiTest()">Tester le service</button></div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;color:var(--text);margin-bottom:6px"><input type="radio" name="aimode" ${aiApi() ? '' : 'checked'} onchange="A.aiMode('manuel')"> <span><b>Via ta conversation Claude (gratuit)</b> : le hub copie la demande, tu la colles dans Claude, puis tu recolles la réponse.</span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;color:var(--text)"><input type="radio" name="aimode" ${aiApi() ? 'checked' : ''} onchange="A.aiMode('api')"> <span><b>Automatique (payant)</b> : réponse sans copier-coller, via Vercel AI Gateway ; chaque analyse consomme des crédits.</span></label>
+        <div style="margin-top:6px"><button class="btn sm ghost" onclick="A.aiTest()">Tester le service automatique</button></div></div>
       <div class="fld"><label>Ancien outil</label><a href="copyfunnel-dashboard.html" target="_blank">Ancien tableau de bord CopyFunnel ↗</a> <span class="help">(Brevo, WordPress, génération de tunnel)</span></div>
       <div class="foot">${c.token ? '<button class="btn ghost danger" onclick="A.forget()" style="margin-right:auto">Oublier le token</button>' : ''}<button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.saveSettings()">Enregistrer</button></div></div></div>`;
   },
