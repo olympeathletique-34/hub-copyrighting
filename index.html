@@ -811,7 +811,7 @@ function projetOf(hub) {
   const p = (hub && hub.projet) || {};
   const et = LEGACY_PHASE[p.etape] || p.etape, etapes = {};
   Object.keys(p.etapes || {}).forEach(k => { etapes[LEGACY_PHASE[k] || k] = p.etapes[k]; });
-  return { etape: PHASES.some(x => x.id === et) ? et : 'etude', objectif: p.objectif || '', echeance: p.echeance || '', etapes,
+  return { etape: PHASES.some(x => x.id === et) ? et : 'etude', objectif: p.objectif || '', echeance: p.echeance || '', etapes, contexteHerite: !!p.contexteHerite,
     taches: (Array.isArray(p.taches) ? p.taches : defaultTasks()).filter(t => !SUPERSEDED.includes(t.id)).map(t => LEGACY_PHASE[t.etape] ? Object.assign({}, t, { etape: LEGACY_PHASE[t.etape] }) : t) };
 }
 function ensureProjet(d) {
@@ -1222,20 +1222,32 @@ function parseExec(md) {
   const pr = /~~~text\n([\s\S]*?)\n~~~/.exec(t);
   return { date: d ? d[1] : '', synthese: syn ? syn[1].trim() : '', prompt: pr ? pr[1] : '' };
 }
-async function buildContext() {
+// mode « carnet » : tout le contexte (analyse des notes) ;
+// mode « phase » : stratégie issue de la nouvelle méthode, sans les anciennes analyses (sauf si le projet l'autorise) ;
+// mode « etude » : table rase, seulement l'objectif, les contraintes de marque et tes réponses.
+const P_BRAND = `- Marque sans visage : rien qui oblige le porteur de projet à se montrer face caméra.
+- Aucune promesse médicale, thérapeutique, scientifique ou de revenus non prouvée.
+- Ne mélange pas ce projet avec les autres marques du porteur de projet.`;
+async function buildContext(mode = 'carnet') {
   const pj = projetOf(S.hub), pre = S.proj + '/';
   const parts = [];
   parts.push(`Objectif : ${pj.objectif || '(non renseigné)'}`, `Étape en cours : ${PHASES[phaseIdx(pj.etape)].nom} (${phaseIdx(pj.etape) + 1}/${PHASES.length})${pj.echeance ? ' · échéance ' + pj.echeance : ''}`);
-  const want = [['00-hub/identite.md', 'Identité de la marque et du porteur de projet'], [pre + 'README.md', 'README du projet'], [pre + 'decisions.md', 'Décisions VERROUILLÉES (decisions.md)']];
-  const got = await Promise.all(want.map(w => S.tree.some(e => e.path === w[0]) ? readText(w[0]).catch(() => null) : null));
-  got.forEach((g, k) => { if (g && g.text.trim()) parts.push(`\n## ${want[k][1]}\n${g.text.slice(0, 15000)}`); });
-  parts.push('\n## Stratégie du projet (gestion-projet.md)\n' + (gestionText(true) || '(pas encore de synthèse)').slice(0, 40000));
+  const herite = mode === 'carnet' || (mode === 'phase' && pj.contexteHerite);
+  if (herite) {
+    const want = [['00-hub/identite.md', 'Identité de la marque et du porteur de projet'], [pre + 'README.md', 'README du projet'], [pre + 'decisions.md', 'Décisions VERROUILLÉES (decisions.md)']];
+    const got = await Promise.all(want.map(w => S.tree.some(e => e.path === w[0]) ? readText(w[0]).catch(() => null) : null));
+    got.forEach((g, k) => { if (g && g.text.trim()) parts.push(`\n## ${want[k][1]}\n${g.text.slice(0, 15000)}`); });
+  } else parts.push('\n## Contraintes de la marque\n' + P_BRAND);
+  if (mode !== 'etude') parts.push('\n## Stratégie du projet (gestion-projet.md)\n' + (gestionText(true) || '(pas encore de synthèse)').slice(0, 40000));
   parts.push('\n## Décisions du porteur de projet (réponses à vos questions)\n' + (qaText() || '(aucune réponse pour l’instant)'));
+  if (mode === 'etude') return parts.join('\n');
   const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
-  parts.push('\n## Contenus du projet (chemin · catégorie · statut · résumé)');
-  items.forEach(x => parts.push(`- ${pre}${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'tunnel, ' + etapeLabel(x.i.etape || '—') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'à affecter'} · ${statutLabel(x.i.statut)}${x.i.nom ? ' · « ' + x.i.nom + ' »' : ''}${x.i.resume ? ' · ' + x.i.resume : ''}${x.i.promesse ? ' · promesse : ' + x.i.promesse : ''}`));
-  const others = S.carnet.notes.map(n => `- [${ctOf(n.type)[2]} · ${csLabel(n.statut)}] ${n.titre}`).join('\n');
-  parts.push('\n## Toutes les notes du carnet (pour repérer les doublons)\n' + others);
+  parts.push('\n## Contenus du projet (chemin · catégorie · statut' + (mode === 'carnet' ? ' · résumé' : '') + ')');
+  items.forEach(x => parts.push(`- ${pre}${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'tunnel, ' + etapeLabel(x.i.etape || '—') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'à affecter'} · ${statutLabel(x.i.statut)}${x.i.nom ? ' · « ' + x.i.nom + ' »' : ''}${mode === 'carnet' ? (x.i.resume ? ' · ' + x.i.resume : '') + (x.i.promesse ? ' · promesse : ' + x.i.promesse : '') : ''}`));
+  if (mode === 'carnet') {
+    const others = S.carnet.notes.map(n => `- [${ctOf(n.type)[2]} · ${csLabel(n.statut)}] ${n.titre}`).join('\n');
+    parts.push('\n## Toutes les notes du carnet (pour repérer les doublons)\n' + others);
+  }
   return parts.join('\n');
 }
 // Consignes données à Claude (identiques en mode manuel et en mode API).
@@ -1469,8 +1481,9 @@ function htmlToText(html) {
   d.querySelectorAll('p,div,section,article,br,tr,blockquote,button').forEach(e => e.insertAdjacentText('afterend', '\n'));
   return (d.body ? d.body.textContent : '').replace(/[ \t ]+/g, ' ').replace(/^ +| +$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
-async function productsDigest(includeVersions) {
-  const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (includeVersions || !isVersion(x))).sort(byOrder);
+async function productsDigest(includeVersions, onlyProducts) {
+  let items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (includeVersions || !isVersion(x))).sort(byOrder);
+  if (onlyProducts && items.some(x => x.i.categorie === 'produit')) items = items.filter(x => x.i.categorie === 'produit');
   const LIMIT = 110000; let total = 0; const parts = []; S.digest = S.digest || {};
   for (const x of items) {
     let txt;
@@ -1500,7 +1513,8 @@ function pHead(ia, ph, mode) {
   return `Tu es ${iaName(ia)}, contributeur du projet « ${S.proj} » (dépôt GitHub ${cfg().repo}).
 ` + (mode === 'analyse'
     ? `MODE ANALYSE — étape « ${P.nom} » : tu peux lire et comparer le travail de toutes les IA.`
-    : `MODE INDÉPENDANT — étape « ${P.nom} » : travaille seul. Ne lis ni le dossier ${S.proj}/avis/, ni les fichiers produits par les autres IA (suffixes -claude, -chatgpt, -gemini, -mistral…), ni propositions.md, journal.md ou l'historique GitHub. Tout le contexte utile est ci-dessous.`);
+    : `MODE INDÉPENDANT — étape « ${P.nom} » : travaille seul. Ne lis ni le dossier ${S.proj}/avis/, ni les fichiers produits par les autres IA (suffixes -claude, -chatgpt, -gemini, -mistral…), ni propositions.md, journal.md ou l'historique GitHub. Tout le contexte utile est ci-dessous.`)
+    + (ph !== 'etude' && !projetOf(S.hub).contexteHerite ? `\nLa stratégie de référence est celle du contexte ci-dessous (issue de la nouvelle étude de marché). N’utilise ni README.md, ni decisions.md, ni aucune analyse ou cible antérieure, même si tes instructions de projet te demandent de les lire.` : '');
 }
 function pWhere(ia, ph, files) {
   const P = PHASES.find(p => p.id === ph), path = avisPath(S.proj, ph, ia);
@@ -1514,31 +1528,42 @@ const P_META = (ia, cat) => `<meta name="hub:categorie" content="${cat}"> ${cat 
 
 async function avisPrompt(ph, ia) {
   const name = iaName(ia), v = gValues(S.gestion).etude;
-  const ctx = (await buildContext()).slice(0, 60000);
+  const ctx = (await buildContext(ph === 'etude' ? 'etude' : 'phase')).slice(0, 60000);
   const P = PHASES.find(p => p.id === ph);
   const fmt = sections => `FORMAT
 Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis ${sections}`;
   if (ph === 'etude') {
-    const digest = await productsDigest(false);
+    const digest = await productsDigest(false, true);
+    const pages = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' && !isVersion(x)).map(x => '- ' + S.proj + '/' + x.f.rel).join('\n');
     return `${pHead(ia, ph)}
+
+TABLE RASE. Cette étude doit être neuve et ouverte.
+- N’ouvre aucun autre fichier du dépôt que les produits ci-dessous : ni README.md, ni decisions.md, ni identite.md, ni gestion-projet.md, ni carnet.md, ni les dossiers avis/ et consultations/, ni les pages de vente existantes. Pour cette tâche, ce prompt remplace tes instructions de projet qui te demandent de les lire.
+- N’utilise aucune cible, aucun positionnement ni aucune analyse antérieure de ce projet, même si tu t’en souviens.
+- Ne présuppose ni le sexe, ni l’âge, ni la situation de la cible (salarié, manager, entrepreneur, étudiant, parent…). Pars des produits et explore large.
 
 ${P_ROLE}
 
-Je veux lancer un produit digital/service et son tunnel de vente. Ta matière première, ce sont mes produits et pages déjà créés (ci-dessous) : sers-t’en comme base et comme inspiration. Ils disent ce que je sais faire et ce que je veux vendre. Ne pars d’aucun autre cadrage.
+Je veux lancer un produit digital/service et son tunnel de vente. Ta seule matière première, ce sont mes produits (ci-dessous) : sers-t’en comme base et comme inspiration. Ils disent ce que je sais faire et ce que je veux vendre.
 - Niche / Thématique : ${v.niche.texte || 'à déduire de mes produits'}
 - Idée de produit / Format envisagé : ${v.format.texte || 'à déduire de mes produits'}
 - Niveau de prix cible : ${v.prix.texte || 'à recommander'}
 - Cible pressentie : ${v.cible.texte || 'à déduire de mes produits'}
 
-<mes_produits_et_pages>
+<mes_produits>
 ${digest}
-</mes_produits_et_pages>
+</mes_produits>
 
 <contexte_du_projet>
 ${ctx}
 </contexte_du_projet>
 
 Réalise une étude de marché chirurgicale orientée conversion en suivant strictement ces étapes :
+
+0. SEGMENTS POSSIBLES (avant de choisir)
+- Propose 4 à 6 segments de cible très différents qui pourraient acheter ces produits (situations de vie variées, pas seulement professionnelles).
+- Pour chacun : la douleur dominante, la capacité et l’envie de payer, la facilité à le toucher en publicité.
+- Retiens 1 ou 2 segments en justifiant ton choix ; toute la suite porte sur eux.
 
 1. CARTOGRAPHIE DES DOULEURS (Surface vs Profonde)
 - Liste les 5 problèmes concrets et quotidiens que la cible rencontre.
@@ -1570,16 +1595,18 @@ Réalise une étude de marché chirurgicale orientée conversion en suivant stri
 - Résume l’essence du projet en une seule phrase brute, simple et sans jargon sous la forme : « J’aide [qui exactement] à [quel résultat concret/transformation], [sans quelle contrainte majeure / en combien de temps si pertinent]. »
 - Ajoute 2 variantes courtes pour garder ce cap clair à chaque décision produit ou marketing.
 
-8. BILAN DES CONTENUS EXISTANTS
-- Pour chaque fichier listé ci-dessus (chemin exact) : garder tel quel, modifier (quoi précisément, à quel endroit du fichier), fusionner ou supprimer, et pourquoi.
-- Ce qui manque pour compléter le tunnel : les fichiers à créer, avec un nom de fichier proposé.
+8. BILAN DES PRODUITS EXISTANTS
+- Pour chaque produit ci-dessus (chemin exact) : garder tel quel, modifier (quoi précisément, à quel endroit du fichier), fusionner ou supprimer, et pourquoi, au regard du segment retenu.
+- Ce qui manque pour compléter l’offre et le tunnel : les fichiers à créer, avec un nom de fichier proposé.${pages ? `
+- Pages de tunnel déjà présentes (ne les ouvre pas, elles seront revues plus tard) : dis seulement lesquelles garder comme base ou refaire, d’après leur nom.
+${pages}` : ''}
 
 9. QUESTIONS POUR TOI
 ${P_QUESTIONS}
 
 ${P_STYLE}
 
-${fmt('une section « ### » par étape, numérotée comme ci-dessus : « ### 1. Cartographie des douleurs » … « ### 8. Bilan des contenus existants », « ### 9. Questions pour toi ».')}
+${fmt('une section « ### » par étape, numérotée comme ci-dessus : « ### 0. Segments possibles », « ### 1. Cartographie des douleurs » … « ### 8. Bilan des produits existants », « ### 9. Questions pour toi ».')}
 
 OÙ RENDRE TA RÉPONSE
 ${pWhere(ia, ph)}`;
@@ -1954,7 +1981,9 @@ function legacyBanner() {
 function pilotBoxes(ph) {
   let h = legacyBanner() + questionsBox();
   const help = t => t + ' Enregistré dans <code>' + esc(gPath(S.proj)) + '</code>.';
-  if (ph === 'etude') h += gestionBox('etude', { keys: ['niche', 'format', 'prix', 'cible'], title: 'Brief de départ (facultatif)', help: help('Laisse vide : chaque IA déduira la niche, le format, le prix et la cible de tes produits.') })
+  const herite = projetOf(S.hub).contexteHerite;
+  const opt = `<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text2);margin-top:8px"><input type="checkbox" ${herite ? 'checked' : ''} onchange="A.setProjet('contexteHerite',this.checked)"> Donner aussi aux IA l’ancien contexte du projet (README.md, decisions.md, identité) à partir de l’étape 2. L’étude de marché reste toujours en table rase.</label>`;
+  if (ph === 'etude') h += gestionBox('etude', { keys: ['niche', 'format', 'prix', 'cible'], title: 'Brief de départ (facultatif)', help: help('Laisse vide pour une analyse ouverte : chaque IA explore plusieurs cibles à partir de tes produits seuls (table rase : ni README, ni anciennes analyses).') + opt })
     + avisBox(ph)
     + gestionBox('etude', { keys: ['douleurs', 'echecs', 'desirs', 'conscience', 'arbitrages'], title: 'Synthèse de l’étude de marché', synth: true, extras: true, help: help('Remplie par la synthèse : « 🧩 Prompt de synthèse » dans la boîte des IA, puis « ⤵ Coller la synthèse ». Tu peux aussi corriger à la main.') });
   else if (ph === 'strategie') h += gestionBox('strategie', { title: 'Offre et décisions', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude, puis par celle de la revue de l’offre. Corrige à la main ce que tu veux.') }) + avisBox(ph);
@@ -2234,7 +2263,7 @@ Le projet avance en 7 étapes : Étude de marché → Offre et décisions → Pr
 - **Mode analyse** (relecture, synthèse) : seulement quand le prompt le dit ; tu peux alors tout lire.
 - **Ta réponse ou ton compte rendu** : \`<projet>/avis/<etape>/<ton-nom>.md\` (etude, strategie, produits, tunnel, relecture, lancement, optimisation). Première ligne : « # Avis de [ton nom] · [Étape] · AAAA-MM-JJ ». Dernière section : « ### Questions pour toi », une question par ligne « - Question ? (options : … ; ma recommandation : …) ». Le hub les importe pour que le porteur de projet y réponde.
 - **Tes fichiers** (produits, pages, pubs, emails) : toujours de nouveaux fichiers suffixés par ton nom (\`produits/<nom>-<ton-nom>.html\`, \`marketing/tunnels/vente-<ton-nom>.html\`, \`marketing/tunnels/pubs-<ton-nom>.md\`…), jamais d'écrasement d'un original, avec les balises \`hub:\` (dont \`hub:auteur\`).
-- La matière première de l'étude de marché, ce sont les produits et pages déjà dans le dépôt.
+- **TABLE RASE** : quand le prompt du hub le dit (étude de marché), il remplace tes instructions de projet : n'ouvre que les produits indiqués, ni README.md, ni decisions.md, ni anciennes analyses, et ne présuppose aucune cible.\n- À partir de l'étape 2, la stratégie de référence est celle que donne le prompt du hub (issue de la nouvelle étude), pas le README ni d'anciennes analyses.
 
 ## Fichier de gestion de projet : \`<projet>/gestion-projet.md\`
 La stratégie validée du projet, à lire avant d'écrire quoi que ce soit.
