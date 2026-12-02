@@ -1842,20 +1842,17 @@ ${pWhere(ia, ph)}`;
 
 function avisSynthPrompt(ph) {
   const P = PHASES.find(p => p.id === ph), got = Object.keys(S.avis[ph] || {});
-  const all = got.map(ia => `<avis ia="${iaName(ia)}">\n${S.avis[ph][ia].text.trim()}\n</avis>`).join('\n\n');
-  const head = `Projet « ${S.proj} » (dépôt ${cfg().repo}). MODE ANALYSE : synthèse des réponses indépendantes des IA (${got.map(iaName).join(', ')}) pour l’étape « ${P.nom} ».
+  // Les réponses des IA ne sont plus recopiées dans le prompt (trop long) : l'IA les lit dans le dépôt.
+  const files = got.map(ia => `- ${avisPath(S.proj, ph, ia)} (${iaName(ia)})`).join('\n');
+  const head = `Projet « ${S.proj} » (dépôt GitHub ${cfg().repo}, branche main). MODE ANALYSE : synthèse des réponses indépendantes des IA (${got.map(iaName).join(', ')}) pour l’étape « ${P.nom} ».
 
 ${P_ROLE}
 
-<strategie_actuelle>
-${gestionText(true) || '(vide)'}
-</strategie_actuelle>
-
-<decisions_du_porteur_de_projet>
-${qaText() || '(aucune réponse pour l’instant)'}
-</decisions_du_porteur_de_projet>
-
-${all}
+À LIRE DANS LE DÉPÔT, EN ENTIER, AVANT D’ÉCRIRE :
+${files}
+- ${gPath(S.proj)} (fiche actuelle du projet, rubriques « ### »)
+- ${qPath(S.proj)} (questions déjà posées ; les réponses sont des décisions du porteur de projet)
+Si tu ne peux pas ouvrir l’un de ces fichiers, dis lequel et arrête-toi : ne fais pas de synthèse à partir d’une partie des réponses.
 `;
   if (ph === 'etude' || ph === 'strategie') {
     const titles = (ph === 'etude' ? GESTION.etude.filter(f => !['niche', 'format', 'prix', 'cible'].includes(f[0])).concat(GESTION.strategie) : GESTION.strategie.concat([['', 'Arbitrages entre les IA']])).map(f => `« ### ${f[1]} »`).join(', ');
@@ -1868,7 +1865,11 @@ Compare les réponses : consensus, divergences (qui dit quoi) et ton arbitrage a
 ${P_STYLE}
 
 OÙ RENDRE TA RÉPONSE
-Si tu peux écrire dans le dépôt : mets à jour ces rubriques dans ${gPath(S.proj)} (sections « ## Étude de marché » et « ## Offre et décisions », titres « ### » identiques, sans toucher au reste) et ajoute les questions dans ${qPath(S.proj)} au format du fichier. Sinon, donne-moi toute la synthèse dans la conversation, d’un seul bloc prêt à coller (je la colle dans le hub avec « ⤵ Coller la synthèse »).`;
+Écris directement dans le dépôt, sur la branche main (pas de nouvelle branche, pas de pull request : le hub ne lit que main) :
+- mets à jour ces rubriques dans ${gPath(S.proj)} (sections « ## Étude de marché » et « ## Offre et décisions », titres « ### » identiques, sans toucher au reste) ;
+- ajoute les nouvelles questions dans ${qPath(S.proj)}, au format du fichier, sans toucher aux questions existantes.
+Un commit signé « Synthèse · ${P.nom.toLowerCase()} », poussé sur main. Termine en me confirmant les fichiers poussés.
+Seulement si tu n’as vraiment aucun accès en écriture : dis-le en une phrase, puis donne-moi toute la synthèse dans la conversation, d’un seul bloc prêt à coller (je la colle dans le hub avec « ⤵ Coller la synthèse »).`;
   }
   return `${head}
 CE QUE JE TE DEMANDE
@@ -2436,7 +2437,11 @@ const A = {
     if (!S.avisExtra.includes(ia)) S.avisExtra.push(ia);
     refreshAvis();
   },
-  avisSynth(ph) { showText('Prompt de synthèse des avis (mode analyse)', avisSynthPrompt(ph)); },
+  async avisSynth(ph) {
+    const text = avisSynthPrompt(ph);
+    try { await navigator.clipboard.writeText(text); toast('Prompt de synthèse copié : colle-le dans une session Claude Code avec hub-projets'); window.open('https://claude.ai/code', '_blank', 'noopener'); }
+    catch (e) { showText('Prompt de synthèse des avis (mode analyse)', text); }
+  },
   cType(t) { const ti = $('#c-titre').value, tx = $('#c-texte').value, po = $('#c-pour').value; S.ctype = t; renderCarnet(); $('#c-titre').value = ti; $('#c-texte').value = tx; $('#c-pour').value = po; $('#c-texte').focus(); },
   cAdd() {
     const titre = $('#c-titre').value.trim(), texte = $('#c-texte').value.trim(), pour = $('#c-pour').value;
