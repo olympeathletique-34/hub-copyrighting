@@ -1435,7 +1435,7 @@ function carnetBrief(list) {
 
 /* ------------- prompts par IA, étape par étape (méthode « machine à cash ») ------------- */
 // Chaque IA a son fichier par étape : <projet>/avis/<etape>/<ia>.md (étude, compte rendu, relecture…).
-const AVIS_IAS = [['claude', 'Claude', 'https://claude.ai/new'], ['chatgpt', 'ChatGPT', 'https://chatgpt.com/'], ['gemini', 'Gemini', 'https://gemini.google.com/app'], ['mistral', 'Mistral', 'https://chat.mistral.ai/chat']];
+const AVIS_IAS = [['claude', 'Claude', 'https://claude.ai/code'], ['chatgpt', 'ChatGPT', 'https://chatgpt.com/'], ['gemini', 'Gemini', 'https://gemini.google.com/app'], ['mistral', 'Mistral', 'https://chat.mistral.ai/chat']];
 const NO_REPO = ['gemini']; // IA sans accès au dépôt : elle répond dans sa conversation, tu colles la réponse dans le hub
 const avisPath = (proj, ph, ia) => `${proj}/avis/${ph}/${ia}.md`;
 const iaName = ia => (AVIS_IAS.find(x => x[0] === ia) || [, String(ia).charAt(0).toUpperCase() + String(ia).slice(1)])[1];
@@ -1564,8 +1564,8 @@ function pWhere(ia, ph, files) {
   if (NO_REPO.includes(ia)) return files
     ? 'Tu n’as pas accès au dépôt : donne-moi chaque fichier en entier dans la conversation, un bloc de code par fichier précédé de son chemin exact, puis ton compte rendu complet (format ci-dessus), prêt à coller.'
     : 'Donne-moi ta réponse complète dans la conversation, prête à coller.';
-  return `Si tu peux écrire dans le dépôt GitHub ${cfg().repo} : ${files ? 'crée tes fichiers aux chemins indiqués (jamais d’écrasement d’un fichier existant), puis écris ton compte rendu' : 'écris ta réponse'} dans ${path}, et rien d’autre (commit signé « ${iaName(ia)} · ${P.nom.toLowerCase()} »).
-Sinon, donne-moi ${files ? 'chaque fichier en entier (un bloc de code par fichier, précédé de son chemin), puis ton compte rendu' : 'ta réponse complète'} dans la conversation, prêt à coller.`;
+  return `Écris directement dans le dépôt GitHub ${cfg().repo}, sur la branche main (pas de nouvelle branche, pas de pull request : le hub ne lit que main) : ${files ? 'crée tes fichiers aux chemins indiqués (jamais d’écrasement d’un fichier existant), puis écris ton compte rendu' : 'écris ta réponse'} dans ${path}, et rien d’autre. Un commit signé « ${iaName(ia)} · ${P.nom.toLowerCase()} », puis pousse-le sur main. Termine en me confirmant le chemin du fichier poussé.
+Seulement si tu n’as vraiment aucun accès en écriture au dépôt : dis-le en une phrase, puis donne-moi ${files ? 'chaque fichier en entier (un bloc de code par fichier, précédé de son chemin), puis ton compte rendu' : 'ta réponse complète'} dans la conversation, prête à coller.`;
 }
 const P_META = (ia, cat) => `<meta name="hub:categorie" content="${cat}"> ${cat === 'tunnel' ? '<meta name="hub:etape" content="pub|capture|vente|order-bump|upsell|downsell|high-ticket|merci"> ' : '<meta name="hub:type" content="ebook|formation|guide|quiz|outil|audio|bonus…"> '}<meta name="hub:auteur" content="${ia}"> <meta name="hub:resume" content="…"> <meta name="hub:pour-qui" content="…"> <meta name="hub:promesse" content="…">`;
 
