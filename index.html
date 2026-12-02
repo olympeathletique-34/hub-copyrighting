@@ -1553,9 +1553,11 @@ const P_QUESTIONS = `Termine par « ### Questions pour toi » : les décisions q
 const P_ROLE = 'Agis en tant que directeur stratégique en Direct Response Copywriting, combinant la rigueur analytique de Joanna Wiebe (Voice of Customer), la méthode RMBC de Stefan Georgi et la psychologie de marché de Stan Leloup.';
 function pHead(ia, ph, mode) {
   const P = PHASES.find(p => p.id === ph);
-  return `Tu es ${iaName(ia)}, contributeur du projet « ${S.proj} » (dépôt GitHub ${cfg().repo}).
+  const noRepo = NO_REPO.includes(ia);
+  return `Tu es ${iaName(ia)}, contributeur du projet « ${S.proj} »${noRepo ? '' : ` (dépôt GitHub ${cfg().repo})`}.
 ` + (mode === 'analyse'
     ? `MODE ANALYSE — étape « ${P.nom} » : tu peux lire et comparer le travail de toutes les IA.`
+    : noRepo ? `MODE INDÉPENDANT — étape « ${P.nom} » : travaille seul, sans t’appuyer sur le travail d’autres IA. Tout le contexte utile est ci-dessous.`
     : `MODE INDÉPENDANT — étape « ${P.nom} » : travaille seul. Ne lis ni le dossier ${S.proj}/avis/, ni les fichiers produits par les autres IA (suffixes -claude, -chatgpt, -gemini, -mistral…), ni propositions.md, journal.md ou l'historique GitHub. Tout le contexte utile est ci-dessous.`)
     + (ph !== 'etude' && !projetOf(S.hub).contexteHerite ? `\nLa stratégie de référence est celle du contexte ci-dessous (issue de la nouvelle étude de marché). N’utilise ni README.md, ni decisions.md, ni aucune analyse ou cible antérieure, même si tes instructions de projet te demandent de les lire.` : '');
 }
@@ -1581,7 +1583,7 @@ Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (d
     return `${pHead(ia, ph)}
 
 TABLE RASE. Cette étude doit être neuve et ouverte.
-- N’ouvre aucun autre fichier du dépôt que les produits ci-dessous : ni README.md, ni decisions.md, ni identite.md, ni gestion-projet.md, ni carnet.md, ni les dossiers avis/ et consultations/, ni les pages de vente existantes : seulement le README du dossier produits et les produits listés. Pour cette tâche, ce prompt remplace tes instructions de projet qui te demandent de les lire.
+${NO_REPO.includes(ia) ? '- N’utilise que README.md et les fichiers produits listés ci-dessous, dans le dossier Drive : aucun autre document, aucune page de vente existante, aucune conversation précédente sur ce projet.' : '- N’ouvre aucun autre fichier du dépôt que les produits ci-dessous : ni README.md, ni decisions.md, ni identite.md, ni gestion-projet.md, ni carnet.md, ni les dossiers avis/ et consultations/, ni les pages de vente existantes : seulement le README du dossier produits et les produits listés. Pour cette tâche, ce prompt remplace tes instructions de projet qui te demandent de les lire.'}
 - N’utilise aucune cible, aucun positionnement ni aucune analyse antérieure de ce projet, même si tu t’en souviens.
 - Ne présuppose ni le sexe, ni l’âge, ni la situation de la cible (salarié, manager, entrepreneur, étudiant, parent…). Pars des produits et explore large.
 
