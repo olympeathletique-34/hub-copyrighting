@@ -215,6 +215,12 @@ main{flex:1;min-height:0;overflow:auto}
 .ai-b.err{background:var(--red-soft);color:var(--red)}
 .ai-tag{margin-top:8px;font-size:12.5px;color:var(--accent-text);background:var(--accent-soft);border-radius:8px;padding:4px 9px;display:inline-block}
 .rep{margin-top:10px;border-top:1px dashed var(--border);padding-top:8px}
+.q{border:1px solid var(--border);border-left:4px solid var(--orange);border-radius:10px;padding:10px 12px;margin-top:10px}
+.q .qh{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.q .qh b{flex:1;min-width:200px}
+.q textarea{margin-top:8px}
+.q.done{border-left-color:var(--green)}
+.legacy{background:var(--orange-soft);color:var(--orange);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:16px}
 .avis summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .avis{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-top:8px}
 .rep summary{cursor:pointer;font-size:13px;color:var(--text2)}
@@ -271,7 +277,7 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--su
 const API = 'https://api.github.com';
 const LS_CFG = 'cf_gh_cfg', LS_THEME = 'hc_theme', LS_PROJ = 'hc_proj', LS_META = 'hc_meta_v1';
 const DIRS = { tunnel: 'marketing/tunnels/', produit: 'produits/', inbox: 'a-classer/' };
-const ETAPES = [['capture','Capture (opt-in)'],['vente','Page de vente'],['order-bump','Order bump'],['upsell','Upsell'],['downsell','Downsell'],['merci','Remerciement'],['espace-membre','Espace membre'],['email','Email'],['autre','Autre']];
+const ETAPES = [['pub','Publicité'],['capture','Capture (opt-in)'],['vente','Page de vente'],['order-bump','Order bump'],['upsell','Upsell'],['downsell','Downsell'],['high-ticket','High ticket / appel'],['merci','Remerciement'],['espace-membre','Espace membre'],['email','Email'],['autre','Autre']];
 const LEGACY_ETAPE = { optin:'capture', sales:'vente', upsell:'upsell', downsell:'downsell', thankyou:'merci', member:'espace-membre', custom:'autre' };
 const TYPES = ['ebook','formation','guide','quiz','outil','tracker','audio','vidéo','bibliothèque','espace membre','manifeste','bonus','autre'];
 const ROLES = [['','— non décidé'],['capture','Gratuit (capture)'],['appel','Produit d’appel'],['principal','Produit principal'],['approfondissement','Approfondissement'],['order-bump','Order bump'],['upsell','Upsell'],['bonus','Bonus']];
@@ -282,7 +288,7 @@ const IGNORE = ['hub.json','produits.json','tunnel.json','README.md','.gitkeep']
 const LOOSE_EXT = ['html','htm','pdf','docx','doc','odt','xlsx','xls','ods','pptx','ppt','epub','mp4','mov','webm','m4v','mp3','wav','m4a','ogg','zip'];
 const HUB_INFO = 'Fiches du hub copywriting (hub-copyrighting.vercel.app). Clé = chemin du fichier dans ce dossier projet. Champs : categorie (tunnel | produit | archive | vide = à affecter), nom, type (produits), role (produits), etape (tunnel), ordre, statut (brouillon | a-revoir | valide), resume, pour_qui, promesse, notes ; clé « projet » : étape en cours, objectif, échéance et tâches du projet (géré par le porteur de projet). Les IA peuvent ajouter ou compléter resume / pour_qui / promesse / type ; elles ne suppriment jamais les notes du porteur de projet. Voir 00-hub/FICHES-HUB.md.';
 
-const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, avis: { cadrage: {}, recherche: {} }, avisOpen: {}, avisExtra: [], exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
+const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, questions: { head: '', items: [] }, questionsAll: {}, avis: { cadrage: {}, recherche: {} }, avisOpen: {}, avisExtra: [], exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
   cur: null, curText: null, curBlobUrl: null, mode: 'apercu', mobile: false, dirty: false, ntype: 'changer', nfilter: 'open',
   pending: [], flushTimer: null, flushing: null, showArch: false };
 
@@ -456,7 +462,7 @@ async function openProject(name) {
   const pre = name + '/';
   const blobs = S.tree.filter(e => e.type === 'blob' && e.path.startsWith(pre));
   const has = p => blobs.some(e => e.path === pre + p);
-  await flushGestion(); await flushCarnet();
+  await flushGestion(); await flushCarnet(); await QS.flush();
   const [hub, lp, lt, gest, carn, execF] = await Promise.all([
     readJson(pre + 'hub.json'),
     has('produits/produits.json') ? readJson(pre + 'produits/produits.json') : null,
@@ -466,6 +472,7 @@ async function openProject(name) {
     has(EXEC_FILE) ? readText(pre + EXEC_FILE).catch(() => null) : null
   ]);
   S.avis = await loadAvis(name); S.avisExtra = [];
+  { const q = has(QUESTIONS_FILE) ? await readText(pre + QUESTIONS_FILE).catch(() => null) : null; S.questions = parseQuestions(q && q.text); S.questionsAll[name] = S.questions; }
   S.exec = parseExec(execF && execF.text); S.aiError = null; S.aiBlocked = false; clearTimeout(S.aiTimer);
   S.carnet = parseCarnet(carn && carn.text); S.carnets[name] = S.carnet;
   S.gestion = parseGestion(gest && gest.text); S.gestions[name] = S.gestion;
@@ -503,6 +510,8 @@ async function loadMetas(files) {
 
 function guessEtape(n) {
   n = n.toLowerCase();
+  if (/(^|[-_])(pubs?|ads?)([-_.]|$)|publicit/.test(n)) return 'pub';
+  if (/high-?ticket|candidature/.test(n)) return 'high-ticket';
   if (/optin|opt-in|capture|squeeze|lead/.test(n)) return 'capture';
   if (/bump/.test(n)) return 'order-bump';
   if (/upsell|oto/.test(n)) return 'upsell';
@@ -529,7 +538,7 @@ function info(f, hub = S.hub, legacy = S.legacy) {
     ordre: has(h.ordre) ? +h.ordre : has(l.ordre) ? +l.ordre : 1e6,
     statut: pick('statut') || 'brouillon',
     resume: pick('resume') || '', pour_qui: pick('pour_qui') || '', promesse: pick('promesse') || '',
-    notes: Array.isArray(h.notes) ? h.notes : [], fromAI
+    auteur: pick('auteur') || '', notes: Array.isArray(h.notes) ? h.notes : [], fromAI
   };
 }
 const fileByRel = rel => S.files.find(f => f.rel === rel);
@@ -573,6 +582,7 @@ function cardHtml(f, i, opts = {}) {
   if (i.categorie === 'tunnel' && i.etape) chips.push(`<span class="chip tunnel">${esc(etapeLabel(i.etape))}</span>`);
   if (i.categorie === 'produit' && i.type) chips.push(`<span class="chip produit">${esc(i.type)}</span>`);
   if (i.categorie === 'produit' && i.role) chips.push(`<span class="chip">${esc(roleLabel(i.role))}</span>`);
+  if (i.auteur) chips.push(`<span class="chip">${iaIcon(i.auteur)} ${esc(iaName(slugify(i.auteur)))}</span>`);
   const acts = opts.inbox
     ? `<span class="acts"><button class="mini" onclick="event.stopPropagation();A.quickCat(this,'tunnel')">→ Tunnel</button><button class="mini" onclick="event.stopPropagation();A.quickCat(this,'produit')">→ Produit</button><button class="mini" title="Mettre de côté" onclick="event.stopPropagation();A.quickCat(this,'archive')">Archiver</button></span>`
     : opts.order ? `<span class="acts"><button class="mini" title="Monter" onclick="event.stopPropagation();A.move(this,-1)">↑</button><button class="mini" title="Descendre" onclick="event.stopPropagation();A.move(this,1)">↓</button></span>` : '';
@@ -771,40 +781,44 @@ const editDoc = () => { const fr = $('#pvbody iframe'); return S.mode === 'edit'
 
 /* --------------------- gestion de projet (pilotage) --------------------- */
 const PHASES = [
-  { id: 'cadrage', nom: 'Cadrage', but: 'Décider quoi vendre, à qui, et à quel prix.', taches: [] },
-  { id: 'recherche', nom: 'Recherche', but: 'Comprendre la cible avec ses propres mots.', taches: [] },
-  { id: 'produits', nom: 'Produits', but: 'Créer ce que le client reçoit après l’achat.', taches: [
-    'Relire chaque produit en entier',
+  { id: 'etude', nom: 'Étude de marché', but: 'Chaque IA réalise l’étude de marché complète à partir de tes produits (7 étapes + bilan des contenus + questions). Puis une synthèse remplit la fiche.', taches: [] },
+  { id: 'strategie', nom: 'Offre et décisions', but: 'Tu réponds aux questions des IA et tu verrouilles l’offre, le mécanisme, l’échelle de prix, le tunnel et le mantra.', taches: [] },
+  { id: 'produits', nom: 'Produits', but: 'Chaque IA produit sa version des produits modifiés et des bonus de l’offre. Tu gardes les meilleures.', taches: [
+    'Choisir la meilleure version de chaque produit (statut « Validé », archiver les autres)',
     'Préparer la livraison (espace client, accès)'] },
-  { id: 'tunnel', nom: 'Tunnel', but: 'Écrire les pages qui vendent, dans l’ordre du parcours.', taches: [
-    'Écrire la séquence d’emails (bienvenue puis vente)',
-    'Écrire l’order bump et l’upsell, si prévus'] },
-  { id: 'relecture', nom: 'Relecture & tests', but: 'Tout relire, trancher, et préparer les tests A/B.', taches: [
-    'Faire relire par une IA : français et promesses risquées',
+  { id: 'tunnel', nom: 'Tunnel', but: 'Chaque IA écrit le tunnel complet : pubs, capture, emails, vente, order bump, upsell, high ticket, remerciement.', taches: [
+    'Choisir la meilleure version de chaque page (statut « Validé », archiver les autres)'] },
+  { id: 'relecture', nom: 'Relecture & tests', but: 'Relecture croisée des versions, corrections, choix des tests A/B.', taches: [
+    'Appliquer les corrections retenues',
     'Choisir les variantes A/B à lancer (notes 🧪)'] },
-  { id: 'lancement', nom: 'Lancement', but: 'Mettre en ligne et amener du trafic.', taches: [
+  { id: 'lancement', nom: 'Lancement', but: 'Mettre en ligne et amener du trafic avec les pubs.', taches: [
     'Mettre en ligne le tunnel et le paiement',
     'Tester un achat de bout en bout',
-    'Créer les publicités',
+    'Créer les pubs avec le générateur de pub',
     'Lancer la séquence d’emails'] },
-  { id: 'optimisation', nom: 'Optimisation', but: 'Mesurer, puis améliorer ce qui freine.', taches: [
-    'Relever les chiffres : opt-in, conversion, panier moyen',
-    'Lancer un test A/B sur la page la plus faible',
+  { id: 'optimisation', nom: 'Optimisation', but: 'Mesurer, trouver le goulot d’étranglement, tester, améliorer.', taches: [
+    'Relever les chiffres de chaque étape du tunnel',
+    'Lancer le test A/B prioritaire',
     'Noter dans les fiches ce qui a marché'] }
 ];
+// Anciennes étapes (avant la méthode « étude de marché ») : ramenées sur les nouvelles.
+const LEGACY_PHASE = { cadrage: 'etude', recherche: 'strategie' };
 // Anciennes tâches par défaut remplacées par les rubriques de gestion-projet.md (vérifiées automatiquement).
 const SUPERSEDED = ['cadrage-1', 'cadrage-2', 'cadrage-3', 'recherche-1', 'recherche-2', 'recherche-3', 'recherche-4'];
 const phaseIdx = id => Math.max(0, PHASES.findIndex(p => p.id === id));
 function defaultTasks() { const out = []; PHASES.forEach(ph => ph.taches.forEach((t, i) => out.push({ id: ph.id + '-' + (i + 1), etape: ph.id, texte: t }))); return out; }
 function projetOf(hub) {
   const p = (hub && hub.projet) || {};
-  return { etape: PHASES.some(x => x.id === p.etape) ? p.etape : 'cadrage', objectif: p.objectif || '', echeance: p.echeance || '',
-    etapes: p.etapes || {}, taches: (Array.isArray(p.taches) ? p.taches : defaultTasks()).filter(t => !SUPERSEDED.includes(t.id)) };
+  const et = LEGACY_PHASE[p.etape] || p.etape, etapes = {};
+  Object.keys(p.etapes || {}).forEach(k => { etapes[LEGACY_PHASE[k] || k] = p.etapes[k]; });
+  return { etape: PHASES.some(x => x.id === et) ? et : 'etude', objectif: p.objectif || '', echeance: p.echeance || '', etapes,
+    taches: (Array.isArray(p.taches) ? p.taches : defaultTasks()).filter(t => !SUPERSEDED.includes(t.id)).map(t => LEGACY_PHASE[t.etape] ? Object.assign({}, t, { etape: LEGACY_PHASE[t.etape] }) : t) };
 }
 function ensureProjet(d) {
   const p = d.projet = d.projet && typeof d.projet === 'object' ? d.projet : {};
   if (!Array.isArray(p.taches)) p.taches = defaultTasks();
-  if (!p.etape) p.etape = 'cadrage';
+  if (!p.etape || LEGACY_PHASE[p.etape]) p.etape = LEGACY_PHASE[p.etape] || 'etude';
+  if (p.etapes) Object.keys(p.etapes).forEach(k => { if (LEGACY_PHASE[k]) { p.etapes[LEGACY_PHASE[k]] = p.etapes[k]; delete p.etapes[k]; } });
   if (!p.etapes || typeof p.etapes !== 'object') p.etapes = {};
   return p;
 }
@@ -825,18 +839,22 @@ function statsOf(files, hub, legacy = {}) {
 }
 // Vérifications calculées à partir des fichiers : [libellé, ok, vue où agir]
 const AUTO = {
-  cadrage: (st, pj) => { const g = (st.g || {}).cadrage || {}; const t = k => !!(g[k] && g[k].texte);
+  etude: (st, pj) => { const g = (st.g || {}).etude || {}, t = k => !!(g[k] && g[k].texte), n = (st.avisN || {}).etude || 0;
     return [['Objectif du projet écrit (en haut de cette page)', !!pj.objectif],
-      ['Cible décrite', t('cible'), 'f:cible'], ['Promesse principale écrite', t('promesse'), 'f:promesse'], ['Offre et prix définis', t('offre'), 'f:offre']]; },
-  recherche: st => { const g = (st.g || {}).recherche || {}; const n = k => (g[k] && g[k].n) || 0;
-    return [[`Au moins 20 verbatims réels (${n('verbatims')})`, n('verbatims') >= 20, 'f:verbatims'],
-      [`Au moins 3 concurrents analysés (${n('concurrents')})`, n('concurrents') >= 3, 'f:concurrents'],
-      [`Au moins 3 objections avec leur réponse (${n('objections')})`, n('objections') >= 3, 'f:objections'],
-      [`Au moins 3 angles d’accroche (${n('angles')})`, n('angles') >= 3, 'f:angles']]; },
-  produits: st => [[`Au moins un produit (${st.produit})`, st.produit > 0, 'board'],
+      [`Au moins 2 études de marché d’IA reçues (${n})`, n >= 2, 'ia'],
+      ['Synthèse intégrée : douleurs, échecs, désirs, conscience', ['douleurs', 'echecs', 'desirs', 'conscience'].every(t), 'f:douleurs']]; },
+  strategie: st => { const g = (st.g || {}).strategie || {}, t = k => !!(g[k] && g[k].texte);
+    return [['Mécanisme unique et offre irrésistible définis', t('mecanisme') && t('offre'), 'f:mecanisme'],
+      ['Architecture du tunnel définie (de la pub au remerciement)', t('tunnel'), 'f:tunnel'],
+      ['Mantra écrit', t('mantra'), 'f:mantra'],
+      ['Modifications des contenus listées', t('modifs'), 'f:modifs'],
+      [`Toutes les questions ont une réponse (${st.qOpen || 0} en attente)`, !st.qOpen, 'q']]; },
+  produits: st => [[`Au moins une IA a livré sa version des produits (${(st.avisN || {}).produits || 0})`, ((st.avisN || {}).produits || 0) > 0, 'ia'],
+    [`Au moins un produit (${st.produit})`, st.produit > 0, 'board'],
     [`Chaque contenu a sa fiche : type et résumé${st.incomplets.length ? ' (' + st.incomplets.length + ' à compléter)' : ''}`, st.total > 0 && !st.incomplets.length, 'board']],
-  tunnel: st => [['Une page de capture', st.etapes.has('capture'), 'board'], ['Une page de vente', st.etapes.has('vente'), 'board'], ['Une page de remerciement', st.etapes.has('merci'), 'board']],
-  relecture: st => [[`Aucun fichier à affecter (${st.inbox})`, !st.inbox, 'board'], [`Aucune note ✏️ à traiter (${st.changer})`, !st.changer, 'notes'],
+  tunnel: st => [[`Au moins une IA a livré sa version du tunnel (${(st.avisN || {}).tunnel || 0})`, ((st.avisN || {}).tunnel || 0) > 0, 'ia'],
+    ['Des pubs (hooks, scripts)', st.etapes.has('pub'), 'board'], ['Une page de capture', st.etapes.has('capture'), 'board'], ['Une page de vente', st.etapes.has('vente'), 'board'], ['Une page de remerciement', st.etapes.has('merci'), 'board']],
+  relecture: st => [[`Au moins une relecture croisée d’IA (${(st.avisN || {}).relecture || 0})`, ((st.avisN || {}).relecture || 0) > 0, 'ia'], [`Aucun fichier à affecter (${st.inbox})`, !st.inbox, 'board'], [`Aucune note ✏️ à traiter (${st.changer})`, !st.changer, 'notes'],
     [`Tous les contenus validés (${st.valides}/${st.total})`, st.total > 0 && st.valides === st.total, 'board']]
 };
 function phaseState(ph, pj, st) {
@@ -856,25 +874,33 @@ function daysLeft(d) { const n = Math.round((new Date(d + 'T12:00:00') - new Dat
 /* ---------------- fichier de gestion de projet (gestion-projet.md) ---------------- */
 const GESTION_FILE = 'gestion-projet.md';
 const GESTION = {
-  cadrage: [
-    ['cible', 'Cible', 'Qui, dans quelle situation, avec quelle douleur principale.'],
-    ['promesse', 'Promesse principale', 'Le résultat concret promis, sans promesse non prouvée.'],
-    ['offre', 'Offre et prix', 'Produit principal, order bump, upsell, bonus, avec leurs prix.'],
-    ['difference', 'Ce qui nous différencie', 'Pourquoi nous plutôt qu’un concurrent.'],
-    ['limites', 'Limites et ton', 'Ce qu’on ne promet pas, les mots interdits, le ton de la marque.']
+  etude: [
+    ['niche', 'Niche / thématique', 'Facultatif : sinon chaque IA la déduit de tes produits.'],
+    ['format', 'Idée de produit / format envisagé', 'Facultatif.'],
+    ['prix', 'Niveau de prix cible', 'Facultatif.'],
+    ['cible', 'Cible pressentie', 'Facultatif.'],
+    ['douleurs', 'Douleurs et verbatims', '5 problèmes concrets, douleur profonde de chacun, 10 verbatims bruts.', 0, 1],
+    ['echecs', 'Échecs et ennemi commun', 'Solutions déjà essayées, pourquoi elles ont échoué, l’ennemi commun.', 0, 1],
+    ['desirs', 'Désirs et transformation', 'Résultat tangible, bénéfice identitaire, tableau Enfer / Paradis.', 0, 1],
+    ['conscience', 'Conscience et sophistication', 'Niveau de conscience (Schwartz), sophistication 1 à 5, angle d’attaque obligatoire.', 0, 1],
+    ['arbitrages', 'Arbitrages entre les IA', 'Points de consensus et divergences tranchées.', 0, 1]
   ],
-  recherche: [
-    ['verbatims', 'Verbatims', 'Une phrase réelle de la cible par ligne, avec sa source.', 1, 1],
-    ['concurrents', 'Concurrents', 'Une ligne par concurrent : nom — promesse — prix — angle.', 1, 1],
-    ['objections', 'Objections et réponses', 'Une ligne par objection : objection → réponse.', 1],
-    ['angles', 'Angles d’accroche', 'Un angle par ligne.', 1],
-    ['sources', 'Sources et notes', 'Liens, lectures, remarques.', 0, 1]
+  strategie: [
+    ['mecanisme', 'Mécanisme unique', 'Pourquoi ça marche là où tout le reste a échoué.', 0, 1],
+    ['offre', 'Offre irrésistible', 'Big Idea, livrables, 2 bonus anti-objections, garantie, prix.', 0, 1],
+    ['tunnel', 'Architecture du tunnel', 'De la pub au remerciement : capture, emails, vente, order bump, upsell, downsell, high ticket, avec les prix.', 0, 1],
+    ['hooks', 'Hooks', 'Un hook par ligne.', 1, 1],
+    ['objections', 'Objections à lever', 'Une ligne par objection : objection → réponse.', 1, 1],
+    ['mantra', 'Mantra', '« J’aide [qui] à [résultat], [sans quelle contrainte]. » + 2 variantes.', 0, 1],
+    ['modifs', 'Modifications des contenus', 'Un fichier par ligne : chemin → garder / modifier (quoi, où) / supprimer / créer.', 1, 1]
   ]
 };
-const gnorm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const gnorm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const gItems = t => String(t || '').split('\n').map(l => l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim()).filter(Boolean);
+const fkey = t => gnorm(t).replace(/^(?:\d+[a-z]?|[a-z])\s+/, '');
 function gField(phId, key) { return (GESTION[phId] || []).find(f => f[0] === key); }
-function gFieldByTitle(phId, title) { return (GESTION[phId] || []).find(f => gnorm(f[1]) === gnorm(title)); }
+function gFieldByTitle(phId, title) { return (GESTION[phId] || []).find(f => fkey(f[1]) === fkey(title)); }
+function gFieldAny(title) { for (const id of Object.keys(GESTION)) { const f = gFieldByTitle(id, title); if (f) return [id, f]; } return null; }
 function parseGestion(md) {
   const doc = { head: '', phases: [] }; let ph = null, sec = null; const head = [];
   String(md || '').replace(/\r/g, '').split('\n').forEach(line => {
@@ -898,7 +924,7 @@ function gPhase(doc, phId, create) {
   return ph;
 }
 function gSection(ph, title, create) {
-  let s = ph.sections.find(x => gnorm(x.titre) === gnorm(title));
+  let s = ph.sections.find(x => fkey(x.titre) === fkey(title));
   if (!s && create) { s = { titre: title, texte: '' }; ph.sections.push(s); }
   return s;
 }
@@ -956,41 +982,34 @@ async function flushGestion() {
   })();
   await S.gFlushing; S.gFlushing = null;
 }
-function gestionBox(phId) {
-  const fields = GESTION[phId]; if (!fields) return '';
+function gestionBox(phId, opt = {}) {
+  let fields = GESTION[phId]; if (!fields) return '';
+  if (opt.keys) fields = fields.filter(f => opt.keys.includes(f[0]));
   const ph = gPhase(S.gestion, phId, false), P = PHASES.find(p => p.id === phId), c = cfg();
-  const known = new Set(fields.map(f => gnorm(f[1])));
-  const extras = ph ? ph.sections.filter(x => !known.has(gnorm(x.titre))) : [];
+  const known = new Set(GESTION[phId].map(f => fkey(f[1])));
+  const extras = !opt.extras || !ph ? [] : ph.sections.filter(x => !known.has(fkey(x.titre)));
   const fld = (key, title, help, list, wide, texte) => {
     const val = list ? gItems(texte).join('\n') : texte, lines = val.split('\n').length;
     return `<div class="fld${wide ? ' wide' : ''}"><label for="g-${esc(key)}">${esc(title)}${list ? ` <span class="cnt" id="gc-${esc(key)}">${gItems(texte).length} élément(s)</span>` : ''}</label>
-      <textarea class="inp" id="g-${esc(key)}" data-ph="${phId}" data-t="${esc(title)}" data-list="${list ? 1 : 0}" rows="${Math.min(16, Math.max(3, lines + 1))}" placeholder="${esc(help)}" onchange="A.gset(this)" oninput="A.gcount(this)">${esc(val)}</textarea></div>`;
+      <textarea class="inp" id="g-${esc(key)}" data-ph="${phId}" data-t="${esc(title)}" data-list="${list ? 1 : 0}" rows="${Math.min(16, Math.max(wide ? 3 : 2, lines + 1))}" placeholder="${esc(help)}" onchange="A.gset(this)" oninput="A.gcount(this)">${esc(val)}</textarea></div>`;
   };
-  return `<div class="box">
-    <h2>Contenu · ${esc(P.nom)}<span class="sp"></span>
-      <button class="btn sm" onclick="A.gbrief('${phId}')">📋 Brief IA</button>
+  return `<div class="box"${opt.id ? ` id="${opt.id}"` : ''} style="margin-top:16px">
+    <h2>${esc(opt.title || 'Contenu · ' + P.nom)}<span class="sp"></span>
+      ${opt.synth ? `<button class="btn sm pri" onclick="A.synthPaste()">⤵ Coller la synthèse</button>` : ''}
       <a class="btn sm ghost" href="https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(gPath(S.proj))}" target="_blank" rel="noopener">GitHub ↗</a></h2>
-    <div class="but">Enregistré dans <code>${esc(gPath(S.proj))}</code>. Tes IA peuvent le lire et le compléter (rubriques « ### »).</div>
-    <div class="ggrid">${fields.map(f => { const s = ph && gSection(ph, f[1], false); return fld(f[0], f[1], f[2], !!f[3], !!f[4], s ? s.texte : ''); }).join('')}
+    <div class="but">${opt.help || 'Enregistré dans <code>' + esc(gPath(S.proj)) + '</code>.'}</div>
+    <div class="ggrid">${fields.map(f => { const sct = ph && gSection(ph, f[1], false); return fld(f[0], f[1], f[2], !!f[3], !!f[4], sct ? sct.texte : ''); }).join('')}
     ${extras.map((x, i) => fld('x' + i, x.titre, '', false, true, x.texte)).join('')}</div>
   </div>`;
 }
-function gBriefText(phId) {
-  const v = gValues(S.gestion), P = PHASES.find(p => p.id === phId), pj = projetOf(S.hub);
-  const show = id => GESTION[id].map(f => { const x = v[id][f[0]];
-    if (!x.texte) return `### ${f[1]}\n(vide)`;
-    return `### ${f[1]}\n` + (f[3] ? gItems(x.texte).map(i => '- ' + i).join('\n') : x.texte); }).join('\n\n');
-  const lines = [`Projet : ${S.proj} (dépôt ${cfg().repo}).`, pj.objectif ? 'Objectif : ' + pj.objectif : '', '',
-    `Fichier de gestion de projet : ${gPath(S.proj)}. Lis-le en entier, puis complète la section « ## ${P.nom} ».`, '', 'Contenu actuel :', show('cadrage')];
-  if (phId === 'recherche') lines.push(show('recherche'), '',
-    'À faire :',
-    '- Verbatims : au moins 20 phrases réellement écrites par la cible (forums, avis, commentaires, Reddit, YouTube), une par ligne, avec le lien de la source. N’en invente aucune.',
-    '- Concurrents : au moins 3, une ligne chacun : nom — promesse — prix — angle (avec le lien).',
-    '- Objections et réponses : une ligne par objection : objection → réponse.',
-    '- Angles d’accroche : 3 à 5, un par ligne, appuyés sur les verbatims.');
-  else lines.push('', 'À faire : propose une version précise de chaque rubrique vide ou faible (cible, promesse, offre et prix, différence, limites et ton), en distinguant faits sourcés et hypothèses.');
-  lines.push('', 'Rends la section complète en Markdown, en gardant exactement les titres « ### » existants et une ligne « - » par élément dans les listes. Si tu peux écrire dans le dépôt, modifie directement le fichier, sans toucher aux autres sections. Français, ton direct.');
-  return lines.filter((l, i, a) => l !== '' || a[i - 1] !== '').join('\n');
+// Texte des rubriques (étude + offre) pour les prompts.
+function gestionText(onlyFilled) {
+  const v = gValues(S.gestion);
+  return Object.keys(GESTION).map(id => {
+    const P = PHASES.find(p => p.id === id);
+    const secs = GESTION[id].filter(f => !onlyFilled || v[id][f[0]].texte).map(f => `### ${f[1]}\n${f[3] ? gItems(v[id][f[0]].texte).map(x => '- ' + x).join('\n') : v[id][f[0]].texte || '(vide)'}`);
+    return secs.length ? `## ${P.nom}\n\n${secs.join('\n\n')}` : '';
+  }).filter(Boolean).join('\n\n');
 }
 
 /* ------------------------- carnet du projet (carnet.md) ------------------------- */
@@ -1210,7 +1229,8 @@ async function buildContext() {
   const want = [['00-hub/identite.md', 'Identité de la marque et du porteur de projet'], [pre + 'README.md', 'README du projet'], [pre + 'decisions.md', 'Décisions VERROUILLÉES (decisions.md)']];
   const got = await Promise.all(want.map(w => S.tree.some(e => e.path === w[0]) ? readText(w[0]).catch(() => null) : null));
   got.forEach((g, k) => { if (g && g.text.trim()) parts.push(`\n## ${want[k][1]}\n${g.text.slice(0, 15000)}`); });
-  parts.push('\n## Fichier gestion-projet.md (cadrage et recherche)\n' + serializeGestion(JSON.parse(JSON.stringify(S.gestion)), S.proj).slice(0, 30000));
+  parts.push('\n## Stratégie du projet (gestion-projet.md)\n' + (gestionText(true) || '(pas encore de synthèse)').slice(0, 40000));
+  parts.push('\n## Décisions du porteur de projet (réponses à vos questions)\n' + (qaText() || '(aucune réponse pour l’instant)'));
   const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
   parts.push('\n## Contenus du projet (chemin · catégorie · statut · résumé)');
   items.forEach(x => parts.push(`- ${pre}${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'tunnel, ' + etapeLabel(x.i.etape || '—') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'à affecter'} · ${statutLabel(x.i.statut)}${x.i.nom ? ' · « ' + x.i.nom + ' »' : ''}${x.i.resume ? ' · ' + x.i.resume : ''}${x.i.promesse ? ' · promesse : ' + x.i.promesse : ''}`));
@@ -1401,18 +1421,35 @@ function carnetBrief(list) {
   return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
 
-/* ------------- avis indépendants des IA sur le cadrage et la recherche ------------- */
-// Un fichier par IA et par étape : <projet>/avis/<etape>/<ia>.md. Aucune IA ne lit l'avis des autres.
+/* ------------- prompts par IA, étape par étape (méthode « machine à cash ») ------------- */
+// Chaque IA a son fichier par étape : <projet>/avis/<etape>/<ia>.md (étude, compte rendu, relecture…).
 const AVIS_IAS = [['claude', 'Claude', 'https://claude.ai/new'], ['chatgpt', 'ChatGPT', 'https://chatgpt.com/'], ['gemini', 'Gemini', 'https://gemini.google.com/app'], ['mistral', 'Mistral', 'https://chat.mistral.ai/chat']];
 const NO_REPO = ['gemini']; // IA sans accès au dépôt : elle répond dans sa conversation, tu colles la réponse dans le hub
 const avisPath = (proj, ph, ia) => `${proj}/avis/${ph}/${ia}.md`;
-const iaName = ia => (AVIS_IAS.find(x => x[0] === ia) || [, ia.charAt(0).toUpperCase() + ia.slice(1)])[1];
+const iaName = ia => (AVIS_IAS.find(x => x[0] === ia) || [, String(ia).charAt(0).toUpperCase() + String(ia).slice(1)])[1];
+function treeTouch(path, sha) {
+  const k = S.tree.findIndex(e => e.path === path);
+  if (sha === null) { if (k !== -1) S.tree.splice(k, 1); return; }
+  if (k === -1) S.tree.push({ path, type: 'blob', sha: sha || '' }); else S.tree[k].sha = sha || S.tree[k].sha;
+}
 async function loadAvis(proj) {
-  const re = new RegExp('^' + proj.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/avis/(cadrage|recherche)/([\\w-]+)\\.md$');
+  const re = new RegExp('^' + proj.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/avis/([\\w-]+)/([\\w-]+)\\.md$');
   const found = S.tree.filter(e => e.type === 'blob' && re.test(e.path));
-  const out = { cadrage: {}, recherche: {} };
-  await Promise.all(found.map(async e => { const m = re.exec(e.path); try { out[m[1]][m[2]] = { text: await readBlobText(e.sha), sha: e.sha, path: e.path }; } catch (err) {} }));
+  const out = {}; PHASES.forEach(p => { out[p.id] = {}; });
+  await Promise.all(found.map(async e => { const m = re.exec(e.path); if (!out[m[1]]) return; try { out[m[1]][m[2]] = { text: await readBlobText(e.sha), sha: e.sha, path: e.path }; } catch (err) {} }));
   return out;
+}
+function avisCounts(proj) {
+  const out = {}, pre = proj + '/avis/';
+  S.tree.forEach(e => { if (e.type !== 'blob' || !e.path.startsWith(pre) || !e.path.endsWith('.md')) return; const ph = e.path.slice(pre.length).split('/')[0]; out[ph] = (out[ph] || 0) + 1; });
+  return out;
+}
+function enrichStats(st, proj, gdoc) {
+  st.g = gValues(gdoc);
+  st.avisN = avisCounts(proj);
+  const q = proj === S.proj ? S.questions : S.questionsAll[proj];
+  st.qOpen = ((q && q.items) || []).filter(x => x.statut === 'a-repondre').length;
+  return st;
 }
 function avisDate(t) { const m = /\b(\d{4}-\d{2}-\d{2})\b/.exec(String(t || '').split('\n').slice(0, 3).join(' ')); return m ? m[1] : ''; }
 function avisBody(t) { return String(t || '').replace(/^\s*#\s+Avis[^\n]*\n+/, '').replace(/^#{1,2}\s+/gm, '### '); }
@@ -1420,104 +1457,519 @@ function avisIas(ph) {
   const got = Object.keys(S.avis[ph] || {});
   return AVIS_IAS.map(x => x[0]).concat(got.filter(ia => !AVIS_IAS.some(x => x[0] === ia))).concat((S.avisExtra || []).filter(ia => !got.includes(ia) && !AVIS_IAS.some(x => x[0] === ia)));
 }
-async function avisPrompt(ph, ia) {
-  const P = PHASES.find(p => p.id === ph), v = gValues(S.gestion), name = iaName(ia), path = avisPath(S.proj, ph, ia);
-  const show = id => GESTION[id].map(f => `### ${f[1]}\n${v[id][f[0]].texte || '(vide)'}`).join('\n\n');
-  const contexte = await buildContext();
-  const ask = ph === 'cadrage'
-    ? `Pour chaque rubrique du cadrage (${GESTION.cadrage.map(f => f[1]).join(', ')}) :
-- ce qui est solide ;
-- ce qui est faible, flou ou risqué ;
-- ta proposition concrète, prête à reprendre (rédigée, pas des pistes vagues).
-Puis : les 3 risques principaux du projet tel qu'il est cadré, et 3 hypothèses à tester en A/B.`
-    : `Fais la recherche avec de VRAIS éléments, chacun avec sa source (lien) :
-- Verbatims : au moins 10 phrases réellement écrites par la cible (forums, avis, Reddit, YouTube…), mot pour mot, avec le lien. N'en invente aucune.
-- Concurrents : au moins 3, une ligne chacun : nom — promesse — prix — angle — lien.
-- Objections et réponses : une ligne par objection : objection → réponse.
-- Angles d'accroche : 3 à 5, appuyés sur les verbatims.
-Signale clairement ce que tu n'as pas pu vérifier. Puis donne ton avis sur la recherche déjà faite (ci-dessous) : ce qui manque, ce qui est douteux.`;
-  const where = NO_REPO.includes(ia)
-    ? `Donne-moi ta réponse complète dans la conversation, prête à coller.`
-    : `Si tu peux écrire dans le dépôt GitHub ${cfg().repo}, écris ta réponse dans ${path}, et uniquement ce fichier (un commit signé « ${name} · avis ${P.nom.toLowerCase()} »). Sinon, donne-moi ta réponse complète dans la conversation, prête à coller.`;
-  return `Tu es ${name}, contributeur du projet ${S.proj}.
 
-CONSULTATION EN MODE INDÉPENDANT — étape « ${P.nom} ».
-Donne TON avis, seul. Ne lis pas l'avis des autres IA : ni le dossier ${S.proj}/avis/, ni propositions.md, ni journal.md, ni l'historique GitHub. Tout le contexte utile est ci-dessous.
+// ---- matière première : le texte des produits et pages du dépôt ----
+const IA_SUFFIX = /-(claude|chatgpt|gemini|mistral|perplexity|copilot)(\.[a-z0-9]+)$/i;
+const isVersion = x => !!x.i.auteur || IA_SUFFIX.test(x.f.name);
+function htmlToText(html) {
+  const d = new DOMParser().parseFromString(html, 'text/html');
+  d.querySelectorAll('script,style,noscript,svg,template').forEach(e => e.remove());
+  d.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach(e => e.insertAdjacentText('beforebegin', '\n\n' + '#'.repeat(+e.tagName[1]) + ' '));
+  d.querySelectorAll('li').forEach(e => e.insertAdjacentText('beforebegin', '\n- '));
+  d.querySelectorAll('p,div,section,article,br,tr,blockquote,button').forEach(e => e.insertAdjacentText('afterend', '\n'));
+  return (d.body ? d.body.textContent : '').replace(/[ \t ]+/g, ' ').replace(/^ +| +$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+async function productsDigest(includeVersions) {
+  const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (includeVersions || !isVersion(x))).sort(byOrder);
+  const LIMIT = 110000; let total = 0; const parts = []; S.digest = S.digest || {};
+  for (const x of items) {
+    let txt;
+    if (x.f.kind === 'html' || x.f.kind === 'text') {
+      if (S.digest[x.f.sha] === undefined) { try { const raw = await readBlobText(x.f.sha); S.digest[x.f.sha] = x.f.kind === 'html' ? htmlToText(raw) : raw; } catch (e) { S.digest[x.f.sha] = ''; } }
+      txt = S.digest[x.f.sha] || '(vide)';
+    } else txt = `(fichier ${x.f.ext.toUpperCase()} : lis-le dans le dépôt si tu y as accès)`;
+    const label = `=== ${S.proj}/${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'page du tunnel' + (x.i.etape ? ', ' + etapeLabel(x.i.etape) : '') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'non classé'}${x.i.auteur ? ' · version de ' + iaName(slugify(x.i.auteur)) : ''} · « ${x.i.nom} » ===`;
+    const room = LIMIT - total;
+    if (room < 800) { parts.push(label + '\n(non inclus : limite de taille atteinte, lis-le dans le dépôt)'); continue; }
+    const max = Math.min(15000, room), cut = txt.length > max ? txt.slice(0, max) + '\n[… tronqué]' : txt;
+    total += cut.length; parts.push(label + '\n' + cut);
+  }
+  return parts.join('\n\n') || '(aucun produit ni page dans le dépôt pour l’instant)';
+}
+
+// ---- briques communes des prompts ----
+const P_STYLE = `CONTRAINTES DE STYLE ET RÈGLES
+- Sois ultra-spécifique, viscéral et concret. Interdiction totale des clichés marketing creux (« booster », « révolutionnaire », « passer au niveau supérieur »…). Parle le langage brut du client.
+- Respecte les décisions verrouillées (decisions.md) et les réponses du porteur de projet : ce sont des décisions.
+- Aucune promesse médicale, thérapeutique, scientifique ou de revenus non prouvée.
+- Distingue les faits sourcés des hypothèses. Français.`;
+const P_QUESTIONS = `Termine par « ### Questions pour toi » : les décisions que seul le porteur de projet peut prendre (10 maximum), une par ligne : « - Question ? (options : … ; ma recommandation : …) ». Ne repose pas une question qui a déjà une réponse dans le contexte.`;
+const P_ROLE = 'Agis en tant que directeur stratégique en Direct Response Copywriting, combinant la rigueur analytique de Joanna Wiebe (Voice of Customer), la méthode RMBC de Stefan Georgi et la psychologie de marché de Stan Leloup.';
+function pHead(ia, ph, mode) {
+  const P = PHASES.find(p => p.id === ph);
+  return `Tu es ${iaName(ia)}, contributeur du projet « ${S.proj} » (dépôt GitHub ${cfg().repo}).
+` + (mode === 'analyse'
+    ? `MODE ANALYSE — étape « ${P.nom} » : tu peux lire et comparer le travail de toutes les IA.`
+    : `MODE INDÉPENDANT — étape « ${P.nom} » : travaille seul. Ne lis ni le dossier ${S.proj}/avis/, ni les fichiers produits par les autres IA (suffixes -claude, -chatgpt, -gemini, -mistral…), ni propositions.md, journal.md ou l'historique GitHub. Tout le contexte utile est ci-dessous.`);
+}
+function pWhere(ia, ph, files) {
+  const P = PHASES.find(p => p.id === ph), path = avisPath(S.proj, ph, ia);
+  if (NO_REPO.includes(ia)) return files
+    ? 'Tu n’as pas accès au dépôt : donne-moi chaque fichier en entier dans la conversation, un bloc de code par fichier précédé de son chemin exact, puis ton compte rendu complet (format ci-dessus), prêt à coller.'
+    : 'Donne-moi ta réponse complète dans la conversation, prête à coller.';
+  return `Si tu peux écrire dans le dépôt GitHub ${cfg().repo} : ${files ? 'crée tes fichiers aux chemins indiqués (jamais d’écrasement d’un fichier existant), puis écris ton compte rendu' : 'écris ta réponse'} dans ${path}, et rien d’autre (commit signé « ${iaName(ia)} · ${P.nom.toLowerCase()} »).
+Sinon, donne-moi ${files ? 'chaque fichier en entier (un bloc de code par fichier, précédé de son chemin), puis ton compte rendu' : 'ta réponse complète'} dans la conversation, prêt à coller.`;
+}
+const P_META = (ia, cat) => `<meta name="hub:categorie" content="${cat}"> ${cat === 'tunnel' ? '<meta name="hub:etape" content="pub|capture|vente|order-bump|upsell|downsell|high-ticket|merci"> ' : '<meta name="hub:type" content="ebook|formation|guide|quiz|outil|audio|bonus…"> '}<meta name="hub:auteur" content="${ia}"> <meta name="hub:resume" content="…"> <meta name="hub:pour-qui" content="…"> <meta name="hub:promesse" content="…">`;
+
+async function avisPrompt(ph, ia) {
+  const name = iaName(ia), v = gValues(S.gestion).etude;
+  const ctx = (await buildContext()).slice(0, 60000);
+  const P = PHASES.find(p => p.id === ph);
+  const fmt = sections => `FORMAT
+Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis ${sections}`;
+  if (ph === 'etude') {
+    const digest = await productsDigest(false);
+    return `${pHead(ia, ph)}
+
+${P_ROLE}
+
+Je veux lancer un produit digital/service et son tunnel de vente. Ta matière première, ce sont mes produits et pages déjà créés (ci-dessous) : sers-t’en comme base et comme inspiration. Ils disent ce que je sais faire et ce que je veux vendre. Ne pars d’aucun autre cadrage.
+- Niche / Thématique : ${v.niche.texte || 'à déduire de mes produits'}
+- Idée de produit / Format envisagé : ${v.format.texte || 'à déduire de mes produits'}
+- Niveau de prix cible : ${v.prix.texte || 'à recommander'}
+- Cible pressentie : ${v.cible.texte || 'à déduire de mes produits'}
+
+<mes_produits_et_pages>
+${digest}
+</mes_produits_et_pages>
 
 <contexte_du_projet>
-${contexte.slice(0, 100000)}
+${ctx}
 </contexte_du_projet>
 
-<etape_${ph}_actuelle>
-${show(ph)}
-</etape_${ph}_actuelle>
-${ph === 'recherche' ? `\n<cadrage>\n${show('cadrage')}\n</cadrage>\n` : ''}
-CE QUE JE TE DEMANDE
-${ask}
+Réalise une étude de marché chirurgicale orientée conversion en suivant strictement ces étapes :
 
-RÈGLES
-- Respecte les décisions verrouillées (decisions.md) ; si tu n'es pas d'accord, dis-le clairement.
-- Aucune promesse médicale, thérapeutique, scientifique ou de revenus non prouvée.
-- Distingue les faits sourcés des hypothèses.
-- Français, ton direct, phrases courtes, pas de remplissage.
+1. CARTOGRAPHIE DES DOULEURS (Surface vs Profonde)
+- Liste les 5 problèmes concrets et quotidiens que la cible rencontre.
+- Pour chacun, identifie la douleur émotionnelle profonde (ce qu’elle ressent à 2h du matin : honte, peur du déclassement, culpabilité, impuissance).
+- Rédige 10 verbatims exacts (phrases brutes qu’elle écrirait sur Reddit, Trustpilot ou dans un groupe privé, sans jargon marketing). Si tu peux chercher sur le web, cite de vrais verbatims avec leur lien ; sinon, indique qu’ils sont reconstitués.
 
-FORMAT
-Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis une section « ### » par rubrique${ph === 'cadrage' ? ', puis « ### Risques » et « ### À tester »' : ''}.
+2. ANALYSE DES ÉCHECS & ENNEMI COMMUN
+- Quelles solutions a-t-elle déjà essayées (concurrents directs, indirects, méthodes gratuites) et pourquoi ont-elles échoué ?
+- Désigne « l’Ennemi Commun » (le mythe du secteur ou la mauvaise méthode responsable de ses échecs, afin de déculpabiliser le prospect).
+
+3. DÉSIRS & TRANSFORMATION (Avant / Après)
+- Définis le résultat tangible souhaité et le bénéfice identitaire (comment elle veut être perçue par les autres).
+- Établis le tableau de transformation : Situation actuelle (Enfer) vs Situation désirée (Paradis).
+
+4. NIVEAU DE CONSCIENCE & SOPHISTICATION DU MARCHÉ (Eugene Schwartz)
+- Évalue le niveau de conscience dominant (Inconscient, Conscient du problème, Conscient de la solution, Conscient du produit).
+- Évalue le niveau de sophistication du marché (de 1 à 5 : le marché est-il vierge ou saturé de promesses similaires ?) et déduis-en l’angle d’attaque obligatoire pour percer.
+
+5. CONCEPTION DE L’OFFRE IRRÉSISTIBLE & DU MÉCANISME UNIQUE
+- Propose 3 concepts de « Mécanisme Unique » (le processus ou l’ingrédient propriétaire qui explique POURQUOI mon produit va marcher là où tout le reste a échoué).
+- Structure l’offre complète à partir de mes produits existants : Promesse principale (Big Idea), livrables, 2 bonus qui neutralisent les objections majeures, et une garantie qui inverse totalement le risque.
+
+6. ARCHITECTURE DU TUNNEL DE VENTE RECOMMANDÉ
+- Recommande le type de tunnel le plus adapté au prix et au niveau de conscience (ex : Lead Magnet + Séquence Email 5 jours, VSL courte, Webinaire, ou Appel de vente).
+- Détaille chaque étape, de la pub à la page de remerciement : publicité, page de capture et lead magnet, séquence email, page de vente, order bump, upsell, downsell si utile, offre high ticket si pertinente, page de remerciement. Pour chacune : son rôle, son prix, son contenu, et le produit existant qu’elle utilise.
+- Rédige 3 hooks (accroches) pour le haut du tunnel et les 5 objections ultimes à lever sur la page de vente.
+
+7. MANTRA DU PROJET (Synthèse ultra-claire)
+- Résume l’essence du projet en une seule phrase brute, simple et sans jargon sous la forme : « J’aide [qui exactement] à [quel résultat concret/transformation], [sans quelle contrainte majeure / en combien de temps si pertinent]. »
+- Ajoute 2 variantes courtes pour garder ce cap clair à chaque décision produit ou marketing.
+
+8. BILAN DES CONTENUS EXISTANTS
+- Pour chaque fichier listé ci-dessus (chemin exact) : garder tel quel, modifier (quoi précisément, à quel endroit du fichier), fusionner ou supprimer, et pourquoi.
+- Ce qui manque pour compléter le tunnel : les fichiers à créer, avec un nom de fichier proposé.
+
+9. QUESTIONS POUR TOI
+${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('une section « ### » par étape, numérotée comme ci-dessus : « ### 1. Cartographie des douleurs » … « ### 8. Bilan des contenus existants », « ### 9. Questions pour toi ».')}
 
 OÙ RENDRE TA RÉPONSE
-${where}`;
-}
-function avisSynthPrompt(ph) {
-  const P = PHASES.find(p => p.id === ph), v = gValues(S.gestion), got = Object.keys(S.avis[ph] || {});
-  const show = id => GESTION[id].map(f => `### ${f[1]}\n${v[id][f[0]].texte || '(vide)'}`).join('\n\n');
-  return `Projet ${S.proj} (dépôt ${cfg().repo}). MODE ANALYSE : synthèse des avis indépendants sur l'étape « ${P.nom} ».
+${pWhere(ia, ph)}`;
+  }
+  if (ph === 'strategie') {
+    const digest = await productsDigest(false);
+    return `${pHead(ia, ph)}
 
-Voici le contenu actuel de l'étape, puis l'avis de chaque IA (${got.map(iaName).join(', ')}), donnés sans se lire.
+${P_ROLE}
 
-<etape_actuelle>
-${show(ph)}
-</etape_actuelle>
+La synthèse de l’étude de marché et mes réponses aux questions sont dans le contexte ci-dessous. Ton rôle : verrouiller l’offre et le tunnel avant la production, à partir de mes produits existants.
 
-${got.map(ia => `<avis ia="${iaName(ia)}">\n${S.avis[ph][ia].text.trim()}\n</avis>`).join('\n\n')}
+<mes_produits_et_pages>
+${digest}
+</mes_produits_et_pages>
+
+<contexte_du_projet>
+${ctx}
+</contexte_du_projet>
 
 CE QUE JE TE DEMANDE
-1. Points de consensus : ce sur quoi les IA s'accordent.
-2. Divergences : qui dit quoi, et ton arbitrage argumenté.
-3. Ce qui est sourcé et ce qui reste à vérifier (ne reprends aucun verbatim ou chiffre sans source).
-4. La version finale de chaque rubrique de l'étape (${GESTION[ph].map(f => f[1]).join(', ')}), prête à remplacer le contenu de ${gPath(S.proj)} (titres « ### » identiques, une ligne « - » par élément dans les listes).
-Si tu peux écrire dans le dépôt, mets à jour la section « ## ${P.nom} » de ${gPath(S.proj)} sans toucher au reste ; sinon, donne-moi la section complète prête à coller.
-Français, ton direct.`;
+1. MÉCANISME UNIQUE : choisis le plus crédible et le plus vendeur (ou améliore-le) et explique en 3 phrases pourquoi il marche là où le reste échoue.
+2. OFFRE IRRÉSISTIBLE : Big Idea, livrables (tirés de mes produits), 2 bonus qui neutralisent les objections majeures, garantie qui inverse le risque, prix.
+3. ARCHITECTURE DU TUNNEL ET ÉCHELLE DE PRIX : de la pub au remerciement (lead magnet, produit d’entrée, order bump, upsell, downsell, high ticket si pertinent) : contenu et prix de chacun, et pourquoi cette séquence maximise la valeur par client.
+4. HOOKS : 10 hooks pour les pubs et la capture, du plus fort au plus faible.
+5. OBJECTIONS À LEVER : les 7 objections ultimes, une par ligne « objection → réponse ».
+6. MANTRA : version finale + 2 variantes.
+7. MODIFICATIONS DES CONTENUS : un fichier par ligne « chemin → garder / modifier (quoi, où) / supprimer / créer ».
+8. RISQUES ET INCOHÉRENCES de la synthèse actuelle.
+9. QUESTIONS POUR TOI. ${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('ces sections, avec exactement ces titres : « ### Mécanisme unique », « ### Offre irrésistible », « ### Architecture du tunnel », « ### Hooks », « ### Objections à lever », « ### Mantra », « ### Modifications des contenus », « ### Risques et incohérences », « ### Questions pour toi ». Dans les listes, une ligne « - » par élément.')}
+
+OÙ RENDRE TA RÉPONSE
+${pWhere(ia, ph)}`;
+  }
+  if (ph === 'produits') {
+    const digest = await productsDigest(false);
+    return `${pHead(ia, ph)}
+
+Agis en tant que copywriter direct response senior et concepteur de produits digitaux. On est à l’étape PRODUITS : l’offre est verrouillée (contexte ci-dessous). Produis TA version des produits.
+
+<mes_produits_et_pages>
+${digest}
+</mes_produits_et_pages>
+
+<contexte_du_projet>
+${ctx}
+</contexte_du_projet>
+
+CE QUE JE TE DEMANDE
+1. Pour chaque produit à modifier selon « Modifications des contenus » : écris la nouvelle version complète dans un nouveau fichier ${S.proj}/produits/<nom-d-origine>-${ia}.html. Ne modifie jamais le fichier d’origine.
+2. Crée les livrables et les 2 bonus prévus par l’offre qui n’existent pas encore : ${S.proj}/produits/<nom>-${ia}.html (et le lead magnet s’il est prévu : ${S.proj}/produits/lead-magnet-${ia}.html).
+3. Chaque fichier HTML est autonome (CSS inclus, lisible sur mobile) et commence dans le <head> par : ${P_META(ia, 'produit')}
+4. Le contenu tient la promesse de l’offre, concrètement : exercices, exemples, scripts, étapes. Aucun remplissage.
+5. Compte rendu : « ### Fichiers créés » (chemin — ce que c’est — ce qui change par rapport à l’original), « ### Choix et partis pris », puis les questions.
+${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('les sections du compte rendu.')}
+
+OÙ RENDRE TON TRAVAIL
+${pWhere(ia, ph, true)}`;
+  }
+  if (ph === 'tunnel') {
+    const digest = await productsDigest(false);
+    const T = `${S.proj}/marketing/tunnels/`;
+    return `${pHead(ia, ph)}
+
+Agis en tant que copywriter direct response senior (Voice of Customer de Joanna Wiebe, RMBC de Stefan Georgi, psychologie de marché de Stan Leloup). On est à l’étape TUNNEL : écris TA version complète du tunnel, de la pub à la page de remerciement, en suivant l’architecture et l’offre validées (contexte ci-dessous).
+
+<mes_produits_et_pages>
+${digest}
+</mes_produits_et_pages>
+
+<contexte_du_projet>
+${ctx}
+</contexte_du_projet>
+
+FICHIERS À CRÉER (suffixe -${ia}, jamais d’écrasement d’un fichier existant)
+- ${T}pubs-${ia}.md : 10 hooks, 3 scripts de pub vidéo (30 à 45 s) et 3 pubs texte avec le visuel décrit, par angle. Ils serviront au générateur de pub.
+- ${T}capture-${ia}.html : page de capture, et le lead magnet dans ${S.proj}/produits/lead-magnet-${ia}.html s’il n’existe pas encore.
+- ${T}emails-${ia}.md : la séquence email complète (jour d’envoi, objet, texte d’aperçu, corps de chaque email).
+- ${T}vente-${ia}.html : la page de vente (et ${T}vsl-${ia}.md si l’architecture prévoit une VSL).
+- ${T}order-bump-${ia}.html : le bloc d’order bump (titre, texte, prix).
+- ${T}upsell-${ia}.html, et ${T}downsell-${ia}.html si prévu.
+- ${T}high-ticket-${ia}.html : seulement si l’architecture prévoit une offre high ticket (page de candidature ou d’appel).
+- ${T}merci-${ia}.html : remerciement et prochaine étape (accès, upsell différé, partage).
+Chaque page HTML : autonome (CSS inclus), pensée mobile d’abord, un seul objectif et un seul appel à l’action, et dans le <head> : ${P_META(ia, 'tunnel')}
+Appuie chaque page sur les verbatims, l’ennemi commun, le mécanisme unique, les objections et le mantra de la stratégie.
+
+COMPTE RENDU : « ### Fichiers créés », « ### Idées de tests A/B » (3 par page clé : version A / version B / ce qu’on mesure), puis les questions.
+${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('les sections du compte rendu.')}
+
+OÙ RENDRE TON TRAVAIL
+${pWhere(ia, ph, true)}`;
+  }
+  if (ph === 'relecture') {
+    const digest = await productsDigest(true);
+    return `${pHead(ia, ph, 'analyse')}
+
+Agis en tant que directeur de la conversion en direct response. Toutes les IA ont produit leurs versions des produits et du tunnel (fichiers suffixés par leur nom, ci-dessous). Relis-les comme si ton argent était en jeu.
+
+<toutes_les_versions>
+${digest}
+</toutes_les_versions>
+
+<contexte_du_projet>
+${ctx}
+</contexte_du_projet>
+
+CE QUE JE TE DEMANDE
+1. CLASSEMENT DES VERSIONS : pour chaque étape du tunnel (pubs, capture, emails, vente, order bump, upsell, downsell, high ticket, remerciement) et chaque produit, note chaque version sur 10 (hook, promesse, mécanisme, preuve, offre, objections, appel à l’action, voix du client, conformité des promesses) et dis laquelle garder ou comment fusionner les meilleures parties.
+2. CORRECTIONS : la liste exacte des corrections sur les versions retenues, une par ligne « fichier → passage → correction ».
+3. TESTS A/B : les 3 tests prioritaires (version A / version B / ce qu’on mesure).
+4. PROMESSES À RISQUE : tout ce qui est non prouvé, trop fort ou juridiquement risqué, avec une reformulation.
+5. Les questions.
+${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('« ### Classement des versions », « ### Corrections », « ### Tests A/B », « ### Promesses à risque », « ### Questions pour toi ».')}
+
+OÙ RENDRE TA RÉPONSE
+${pWhere(ia, ph)}`;
+  }
+  if (ph === 'lancement') {
+    return `${pHead(ia, ph)}
+
+Agis en tant que media buyer et directeur marketing direct response. Le tunnel est validé (contexte ci-dessous). Prépare le lancement pour vendre vite et proprement.
+
+<contexte_du_projet>
+${ctx}
+</contexte_du_projet>
+
+CE QUE JE TE DEMANDE
+1. CHECKLIST DE MISE EN LIGNE : paiement, emails, pixel et suivi des conversions, test d’achat de bout en bout, mentions légales.
+2. PLAN DE TEST PUBLICITAIRE : plateformes, budget de test par jour, durée, critères pour couper ou augmenter une pub.
+3. BRIEFS POUR LE GÉNÉRATEUR DE PUB : 3 angles × 3 créas (hook, texte, visuel décrit, appel à l’action), tirés des verbatims et du mécanisme unique.
+4. CALENDRIER des 14 premiers jours.
+5. TABLEAU DE BORD : les chiffres à suivre à chaque étape du tunnel et les seuils d’alerte.
+6. Les questions.
+${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('une section « ### » par point.')}
+
+OÙ RENDRE TA RÉPONSE
+${pWhere(ia, ph)}`;
+  }
+  return `${pHead(ia, ph)}
+
+Agis en tant que spécialiste de l’optimisation de tunnel (CRO) en direct response.
+
+<contexte_du_projet>
+${ctx}
+</contexte_du_projet>
+
+MES CHIFFRES (à compléter avant d’envoyer)
+- Pubs : budget […] €, CPM […] €, CTR […] %, coût par clic […] €
+- Capture : visiteurs […], inscrits […]
+- Emails : ouverture […] %, clic […] %
+- Vente : visiteurs […], ventes […], panier moyen […] €
+- Order bump : prise […] % · Upsell : prise […] % · High ticket : appels […], ventes […]
+
+CE QUE JE TE DEMANDE
+1. DIAGNOSTIC : le goulot d’étranglement principal, chiffres à l’appui, comparé aux repères du marché.
+2. Les 5 ACTIONS PRIORITAIRES (impact / effort), avec le texte exact à changer et le fichier concerné.
+3. Les 3 PROCHAINS TESTS A/B.
+4. Les questions.
+${P_QUESTIONS}
+
+${P_STYLE}
+
+${fmt('une section « ### » par point.')}
+
+OÙ RENDRE TA RÉPONSE
+${pWhere(ia, ph)}`;
 }
+
+function avisSynthPrompt(ph) {
+  const P = PHASES.find(p => p.id === ph), got = Object.keys(S.avis[ph] || {});
+  const all = got.map(ia => `<avis ia="${iaName(ia)}">\n${S.avis[ph][ia].text.trim()}\n</avis>`).join('\n\n');
+  const head = `Projet « ${S.proj} » (dépôt ${cfg().repo}). MODE ANALYSE : synthèse des réponses indépendantes des IA (${got.map(iaName).join(', ')}) pour l’étape « ${P.nom} ».
+
+${P_ROLE}
+
+<strategie_actuelle>
+${gestionText(true) || '(vide)'}
+</strategie_actuelle>
+
+<decisions_du_porteur_de_projet>
+${qaText() || '(aucune réponse pour l’instant)'}
+</decisions_du_porteur_de_projet>
+
+${all}
+`;
+  if (ph === 'etude' || ph === 'strategie') {
+    const titles = (ph === 'etude' ? GESTION.etude.filter(f => !['niche', 'format', 'prix', 'cible'].includes(f[0])).concat(GESTION.strategie) : GESTION.strategie.concat([['', 'Arbitrages entre les IA']])).map(f => `« ### ${f[1]} »`).join(', ');
+    return `${head}
+CE QUE JE TE DEMANDE
+Compare les réponses : consensus, divergences (qui dit quoi) et ton arbitrage argumenté. Garde le meilleur de chacune, ne reprends aucun verbatim ou chiffre sans source. Puis rédige la version finale, prête à remplacer la fiche du projet, avec exactement ces titres : ${titles}, puis « ### Questions pour toi » (uniquement les questions encore sans réponse, fusionnées et dédoublonnées, une par ligne « - Question ? (options : … ; ma recommandation : …) »).
+- Listes (Hooks, Objections à lever, Modifications des contenus) : une ligne « - » par élément. Objections : « objection → réponse ». Modifications : « chemin → action ».
+- Arbitrages entre les IA : les consensus et les divergences tranchées, en quelques lignes.
+
+${P_STYLE}
+
+OÙ RENDRE TA RÉPONSE
+Si tu peux écrire dans le dépôt : mets à jour ces rubriques dans ${gPath(S.proj)} (sections « ## Étude de marché » et « ## Offre et décisions », titres « ### » identiques, sans toucher au reste) et ajoute les questions dans ${qPath(S.proj)} au format du fichier. Sinon, donne-moi toute la synthèse dans la conversation, d’un seul bloc prêt à coller (je la colle dans le hub avec « ⤵ Coller la synthèse »).`;
+  }
+  return `${head}
+CE QUE JE TE DEMANDE
+Compare les comptes rendus et le travail des IA pour l’étape « ${P.nom} » : ce qui est le plus fort chez chacune, ce qu’il faut garder, fusionner ou jeter, et le plan d’action final, priorisé, fichier par fichier. Termine par « ### Questions pour toi ».
+
+${P_STYLE}`;
+}
+
+// ---- questions des IA au porteur de projet : <projet>/questions.md ----
+const QUESTIONS_FILE = 'questions.md';
+const qPath = proj => proj + '/' + QUESTIONS_FILE;
+const QST = [['a-repondre', 'À répondre'], ['repondue', 'Répondue'], ['ecartee', 'Écartée']];
+function parseQuestions(md) {
+  const head = [], items = []; let cur = null;
+  String(md || '').replace(/\r/g, '').split('\n').forEach(l => {
+    const m = /^##\s+(.*?)\s*$/.exec(l);
+    if (m) { cur = { titre: m[1], body: [] }; items.push(cur); return; }
+    if (cur) cur.body.push(l); else head.push(l);
+  });
+  items.forEach(q => {
+    const b = q.body; while (b.length && !b[0].trim()) b.shift();
+    if (b.length && /^\s*`/.test(b[0])) {
+      const l = b.shift(), t = [...l.matchAll(/`([^`]+)`/g)].map(x => x[1]);
+      if (t[0]) q.statut = fromLabel(QST, t[0], 'a-repondre');
+      const d = /\b(\d{4}-\d{2}-\d{2})\b/.exec(l); if (d) q.date = d[1];
+      const de = /\bde\s*:\s*([^·]+)/.exec(l); if (de) q.de = de[1].trim();
+      const e = /étape\s*:\s*([^·]+)/i.exec(l); if (e) q.etape = e[1].trim();
+      const i = /\bid\s*:\s*([\w-]+)/.exec(l); if (i) q.id = i[1];
+    }
+    const k = b.findIndex(l => /^###\s+Réponse/i.test(l));
+    q.contexte = mdUnesc((k === -1 ? b : b.slice(0, k)).join('\n').trim());
+    q.reponse = k === -1 ? '' : mdUnesc(b.slice(k + 1).join('\n').trim());
+    q.statut = q.statut || (q.reponse ? 'repondue' : 'a-repondre'); q.de = q.de || ''; q.date = q.date || ''; q.etape = q.etape || '';
+    if (!q.id) q.id = 'q' + strHash(q.titre);
+    delete q.body;
+  });
+  return { head: head.join('\n').trim(), items };
+}
+function serializeQuestions(doc, proj) {
+  const head = doc.head || `# Questions — ${proj}\n\n> Questions des IA au porteur de projet. Il répond dans le hub copywriting (onglet Pilotage) : ses réponses sont des décisions à respecter. Une question = un titre « ## », une ligne de statut (À répondre, Répondue, Écartée) · de : [IA] · date · étape · id, le contexte, puis « ### Réponse ». Ajoute tes questions sans toucher à celles des autres. Mode d'emploi : 00-hub/FICHES-HUB.md.`;
+  return head + '\n\n' + doc.items.map(q => `## ${String(q.titre).replace(/\s+/g, ' ').trim()}\n\n\`${lblOf(QST, q.statut)}\`${q.de ? ' · de : ' + q.de : ''} · ${q.date || today()}${q.etape ? ' · étape : ' + q.etape : ''} · id : ${q.id}\n\n${q.contexte ? mdEsc(q.contexte) + '\n\n' : ''}### Réponse\n\n${q.reponse ? mdEsc(q.reponse) + '\n\n' : ''}`).join('').replace(/\n+$/, '\n');
+}
+function qaText() {
+  return ((S.questions && S.questions.items) || []).filter(q => q.statut === 'repondue' && q.reponse).map(q => `- ${q.titre} → ${q.reponse.replace(/\s+/g, ' ')}`).join('\n');
+}
+// Petit magasin Markdown synchronisé avec GitHub (même principe que le carnet).
+function mdStore(key, pathOf, parse, serialize, label) {
+  const st = { pending: [], timer: null, flushing: null };
+  st.change = mut => { mut(S[key]); st.pending.push(mut); setSave('Modifications en attente…'); clearTimeout(st.timer); st.timer = setTimeout(() => st.flush(), 900); };
+  st.flush = async () => {
+    clearTimeout(st.timer);
+    if (st.flushing) await st.flushing;
+    if (!st.pending.length) return;
+    const muts = st.pending.splice(0), proj = S.proj;
+    st.flushing = (async () => {
+      setSave('<span class="spin"></span> Enregistrement…');
+      for (let i = 0; i < 4; i++) {
+        const cur = await readText(pathOf(proj)); const doc = parse(cur && cur.text); muts.forEach(m => m(doc));
+        try {
+          const sha = await putFile(pathOf(proj), b64(serialize(doc, proj)), cur && cur.sha, 'Hub copywriting · ' + proj + ' : ' + label);
+          if (S.proj === proj) { S[key] = doc; st.pending.forEach(m => m(S[key])); }
+          treeTouch(pathOf(proj), sha);
+          setSave('✓ Enregistré sur GitHub'); return;
+        } catch (e) { if (e.status !== 409 && e.status !== 422) { st.pending.unshift(...muts); setSave(''); toast(e.message, true); return; } }
+      }
+      st.pending.unshift(...muts); setSave(''); toast(label + ' modifié ailleurs en même temps : clique sur ↻ Synchroniser', true);
+    })();
+    await st.flushing; st.flushing = null;
+  };
+  return st;
+}
+const QS = mdStore('questions', qPath, parseQuestions, serializeQuestions, 'questions');
+// Questions trouvées dans une réponse d'IA (section « Questions pour toi »).
+function extractQuestions(text) {
+  const out = []; let inQ = false, lvl = 0, fence = false;
+  String(text || '').replace(/\r/g, '').split('\n').forEach(l => {
+    if (isFence(l)) { fence = !fence; return; }
+    if (fence) return;
+    const h = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (h) { if (/question/i.test(h[2])) { inQ = true; lvl = h[1].length; } else if (inQ && h[1].length <= lvl) inQ = false; return; }
+    if (!inQ) return;
+    const m = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(l);
+    if (m) out.push(m[1].trim()); else if (l.trim() && out.length) out[out.length - 1] += ' ' + l.trim();
+  });
+  return out.map(t => {
+    t = t.replace(/\*\*/g, '').trim(); const i = t.indexOf('?');
+    return i > 0 && i < 260 ? { titre: t.slice(0, i + 1).trim(), contexte: t.slice(i + 1).trim().replace(/^[—–:\-\s]+/, '') } : { titre: t.slice(0, 200), contexte: t.slice(200).trim() };
+  }).filter(q => q.titre.length > 3);
+}
+const qKnown = titre => S.questions.items.some(x => gnorm(x.titre) === gnorm(titre));
+function importQuestions(list, de, etape) {
+  const fresh = list.filter((q, i) => !qKnown(q.titre) && list.findIndex(x => gnorm(x.titre) === gnorm(q.titre)) === i);
+  if (!fresh.length) return 0;
+  const items = fresh.map(q => ({ id: 'q' + uid(), titre: q.titre, contexte: q.contexte, reponse: '', statut: 'a-repondre', de, date: today(), etape }));
+  QS.change(d => items.forEach(it => { if (!d.items.some(x => gnorm(x.titre) === gnorm(it.titre))) d.items.push(Object.assign({}, it)); }));
+  return items.length;
+}
+function questionsBox() {
+  const items = S.questions.items; if (!items.length) return '';
+  const open = items.filter(q => q.statut === 'a-repondre'), done = items.filter(q => q.statut !== 'a-repondre'), c = cfg();
+  const small = t => `<span style="font-size:12px;color:var(--text3)">${t}</span>`;
+  return `<div class="box" id="qbox" style="margin-top:16px">
+    <h2>❓ Questions des IA <span class="nc" style="font-weight:500">${open.length} en attente</span><span class="sp"></span>
+      <a class="btn sm ghost" href="https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(qPath(S.proj))}" target="_blank" rel="noopener">GitHub ↗</a></h2>
+    <div class="but">Réponds ici. Tes réponses sont enregistrées dans <code>${esc(qPath(S.proj))}</code> et transmises comme décisions à toutes les IA dans les prompts suivants.</div>
+    ${open.map(q => `<div class="q" data-qid="${esc(q.id)}"><div class="qh"><b>${esc(q.titre)}</b>${small(esc(q.de) + (q.date ? ' · ' + esc(q.date) : ''))}<button class="mini" onclick="A.qDiscard(this)">Écarter</button></div>
+      ${q.contexte ? `<div class="md" style="font-size:13px;color:var(--text2);margin-top:4px">${mdLite(q.contexte)}</div>` : ''}
+      <textarea class="inp" rows="2" placeholder="Ta réponse…">${esc(q.reponse)}</textarea>
+      <div style="margin-top:6px"><button class="btn sm pri" onclick="A.qAnswer(this)">Enregistrer la réponse</button></div></div>`).join('')}
+    ${done.length ? `<details style="margin-top:12px"><summary style="cursor:pointer;color:var(--text2)">Répondues ou écartées (${done.length})</summary>
+      ${done.map(q => `<div class="q done" data-qid="${esc(q.id)}"><div class="qh"><b>${esc(q.titre)}</b>${small(esc(lblOf(QST, q.statut)))}<button class="mini" onclick="A.qReopen(this)">Modifier</button></div>
+        ${q.reponse ? `<div class="md" style="margin-top:4px">${mdLite(q.reponse)}</div>` : ''}</div>`).join('')}</details>` : ''}
+  </div>`;
+}
+
+// ---- boîte « IA » d'une étape : un bloc pliable par IA ----
+const IA_BOX = {
+  etude: ['Étude de marché par IA', 'Chaque IA réalise l’étude complète (7 étapes, bilan de tes contenus, questions) à partir de tes produits, sans lire les autres.'],
+  strategie: ['Revue de l’offre par IA', 'Chaque IA verrouille l’offre, l’échelle de prix et le tunnel à partir de la synthèse et de tes réponses.'],
+  produits: ['Versions des produits par IA', 'Chaque IA écrit sa version des produits modifiés et des bonus (fichiers suffixés par son nom) et un compte rendu.'],
+  tunnel: ['Versions du tunnel par IA', 'Chaque IA écrit son tunnel complet : pubs, capture, emails, vente, order bump, upsell, high ticket, remerciement.'],
+  relecture: ['Relecture croisée par IA', 'Mode analyse : chaque IA compare toutes les versions, note, corrige et propose les tests A/B.'],
+  lancement: ['Plan de lancement par IA', 'Checklist de mise en ligne, plan de test pub, briefs pour le générateur de pub, calendrier.'],
+  optimisation: ['Optimisation par IA', 'Complète tes chiffres dans le prompt avant de l’envoyer : chaque IA trouve le goulot et les tests prioritaires.']
+};
 function avisBox(ph) {
-  if (!GESTION[ph]) return '';
-  const P = PHASES.find(p => p.id === ph), ias = avisIas(ph), got = Object.keys(S.avis[ph] || {}).length;
+  const P = PHASES.find(p => p.id === ph); if (!P) return '';
+  const ias = avisIas(ph), got = Object.keys(S.avis[ph] || {}).length, box = IA_BOX[ph] || ['Prompts par IA', ''];
   const blocks = ias.map(ia => {
     const a = (S.avis[ph] || {})[ia], key = ph + '/' + ia;
+    const nq = a ? extractQuestions(a.text).filter(q => !qKnown(q.titre)).length : 0;
     const btns = `<span class="sp"></span>
+      ${nq ? `<button class="mini" title="Ajouter ses questions à la liste des questions" onclick="event.preventDefault();event.stopPropagation();A.qImport('${ph}','${esc(ia)}')">❓ Importer ${nq} question(s)</button>` : ''}
       <button class="mini" title="Copier le prompt pour ${esc(iaName(ia))} et ouvrir sa conversation" onclick="event.preventDefault();event.stopPropagation();A.avisCopy('${ph}','${esc(ia)}')">📋 Prompt</button>
-      <button class="mini" title="Coller la réponse de ${esc(iaName(ia))}" onclick="event.preventDefault();event.stopPropagation();A.avisPaste('${ph}','${esc(ia)}')">⤵ ${a ? 'Remplacer' : 'Coller l’avis'}</button>
-      ${a ? `<button class="mini" title="Supprimer cet avis" onclick="event.preventDefault();event.stopPropagation();A.avisDel('${ph}','${esc(ia)}')">🗑</button>` : ''}`;
-    return `<details class="rep avis"${a && S.avisOpen[key] ? ' open' : ''} ontoggle="S.avisOpen['${key}']=this.open"${a ? '' : ' style="pointer-events:auto"'}>
-      <summary>${iaIcon(ia)} <b>Avis de ${esc(iaName(ia))}</b> <span style="color:var(--text3)">${a ? '· ' + esc(avisDate(a.text) || 'reçu') : '· pas encore d’avis'}${NO_REPO.includes(ia) && !a ? ' · copier-coller' : ''}</span>${btns}</summary>
+      <button class="mini" title="Coller la réponse de ${esc(iaName(ia))}" onclick="event.preventDefault();event.stopPropagation();A.avisPaste('${ph}','${esc(ia)}')">⤵ ${a ? 'Remplacer' : 'Coller la réponse'}</button>
+      ${a ? `<button class="mini" title="Supprimer" onclick="event.preventDefault();event.stopPropagation();A.avisDel('${ph}','${esc(ia)}')">🗑</button>` : ''}`;
+    return `<details class="rep avis"${a && S.avisOpen[key] ? ' open' : ''} ontoggle="S.avisOpen['${key}']=this.open">
+      <summary>${iaIcon(ia)} <b>${esc(iaName(ia))}</b> <span style="color:var(--text3)">${a ? '· ' + esc(avisDate(a.text) || 'reçu') : '· en attente'}${NO_REPO.includes(ia) && !a ? ' · copier-coller' : ''}</span>${btns}</summary>
       ${a ? `<div class="md">${mdLite(avisBody(a.text))}</div>` : ''}</details>`;
   }).join('');
+  const synth = got >= 2 ? `<button class="btn sm" onclick="A.avisSynth('${ph}')">🧩 ${ph === 'etude' || ph === 'strategie' ? 'Prompt de synthèse' : 'Prompt de comparaison'}</button>` : '';
   return `<div class="box" id="avbox" style="margin-top:16px">
-    <h2>Avis des IA · ${esc(P.nom)} <span class="nc" style="font-weight:500">${got}/${ias.length} reçus</span><span class="sp"></span>
-      ${got >= 2 ? `<button class="btn sm" onclick="A.avisSynth('${ph}')">🧩 Prompt de synthèse</button>` : ''}
+    <h2>🤖 ${esc(box[0])} <span class="nc" style="font-weight:500">${got}/${ias.length} reçus</span><span class="sp"></span>${synth}
       <button class="btn sm ghost" onclick="A.avisAdd('${ph}')">＋ Autre IA</button></h2>
-    <div class="but">Chaque IA donne son avis sans lire celui des autres. « 📋 Prompt » copie sa consigne et ouvre sa conversation. Elle écrit son avis dans <code>${esc(S.proj)}/avis/${ph}/</code> si elle a accès au dépôt (puis ↻ Synchroniser), sinon colle sa réponse avec « ⤵ ».</div>
+    <div class="but">${esc(box[1])} « 📋 Prompt » copie la consigne de l’IA et ouvre sa conversation. Elle écrit dans <code>${esc(S.proj)}/avis/${ph}/</code> si elle a accès au dépôt (puis ↻ Synchroniser), sinon colle sa réponse avec « ⤵ ».</div>
     ${blocks}
   </div>`;
 }
-function refreshAvis() { const b = $('#avbox'); if (b) b.outerHTML = avisBox(S.pilotPhase || projetOf(S.hub).etape); }
+function refreshAvis() { const b = $('#avbox'); if (b) b.outerHTML = avisBox(S.pilotPhase || projetOf(S.hub).etape); const q = $('#qbox'); if (q) q.outerHTML = questionsBox(); else if (S.questions.items.length) { const g = $('#gbox'); if (g) g.insertAdjacentHTML('afterbegin', questionsBox()); } }
+function legacyBanner() {
+  const old = S.gestion.phases.some(p => ['cadrage', 'recherche'].includes(gnorm(p.titre)));
+  return old ? `<div class="legacy">♻️ Ce projet a encore l’ancien cadrage (cible, promesse…). La nouvelle méthode part de tes produits.<span class="sp"></span><button class="btn sm pri" onclick="A.pilotReset()">Réinitialiser le pilotage</button></div>` : '';
+}
+function pilotBoxes(ph) {
+  let h = legacyBanner() + questionsBox();
+  const help = t => t + ' Enregistré dans <code>' + esc(gPath(S.proj)) + '</code>.';
+  if (ph === 'etude') h += gestionBox('etude', { keys: ['niche', 'format', 'prix', 'cible'], title: 'Brief de départ (facultatif)', help: help('Laisse vide : chaque IA déduira la niche, le format, le prix et la cible de tes produits.') })
+    + avisBox(ph)
+    + gestionBox('etude', { keys: ['douleurs', 'echecs', 'desirs', 'conscience', 'arbitrages'], title: 'Synthèse de l’étude de marché', synth: true, extras: true, help: help('Remplie par la synthèse : « 🧩 Prompt de synthèse » dans la boîte des IA, puis « ⤵ Coller la synthèse ». Tu peux aussi corriger à la main.') });
+  else if (ph === 'strategie') h += gestionBox('strategie', { title: 'Offre et décisions', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude, puis par celle de la revue de l’offre. Corrige à la main ce que tu veux.') }) + avisBox(ph);
+  else h += avisBox(ph);
+  return h;
+}
 
 async function loadHubs() {
   const has = p => S.tree.some(e => e.path === gPath(p)), hasC = p => S.tree.some(e => e.path === cPath(p));
-  const [res, gres, cres] = await Promise.all([
+  const [res, gres, cres, qres] = await Promise.all([
     Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve({ data: S.hub }) : readJson(p + '/hub.json').catch(() => null))),
     Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : has(p) ? readText(gPath(p)).catch(() => null) : null)),
-    Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : hasC(p) ? readText(cPath(p)).catch(() => null) : null))
+    Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : hasC(p) ? readText(cPath(p)).catch(() => null) : null)),
+    Promise.all(S.projects.map(p => p === S.proj ? Promise.resolve(null) : S.tree.some(e => e.path === qPath(p)) ? readText(qPath(p)).catch(() => null) : null))
   ]);
+  S.projects.forEach((p, k) => { if (p !== S.proj) S.questionsAll[p] = parseQuestions(qres[k] && qres[k].text); });
   S.projects.forEach((p, k) => { if (p !== S.proj) S.carnets[p] = parseCarnet(cres[k] && cres[k].text); });
   S.projects.forEach((p, k) => { S.hubs[p] = normHub(res[k] && res[k].data); if (p !== S.proj) S.gestions[p] = parseGestion(gres[k] && gres[k].text); });
   S.homeLoaded = true;
@@ -1531,7 +1983,7 @@ function segsHtml(pj, st) {
   }).join('') + '</div>';
 }
 async function renderHome() {
-  if (S.proj) { S.hubs[S.proj] = S.hub; S.gestions[S.proj] = S.gestion; S.carnets[S.proj] = S.carnet; }
+  if (S.proj) { S.hubs[S.proj] = S.hub; S.gestions[S.proj] = S.gestion; S.carnets[S.proj] = S.carnet; S.questionsAll[S.proj] = S.questions; }
   if (!S.homeLoaded) {
     $('#main').innerHTML = '<div class="wrap"><span class="spin"></span> Lecture des projets…</div>';
     try { await loadHubs(); } catch (e) { toast(e.message, true); }
@@ -1539,7 +1991,7 @@ async function renderHome() {
   }
   const cards = S.projects.map(p => {
     const hub = S.hubs[p] || normHub({}), pj = projetOf(hub), st = statsOf(filesOf(p), hub), k = phaseIdx(pj.etape);
-    st.g = gValues(S.gestions[p]);
+    enrichStats(st, p, S.gestions[p]);
     const nx = nextAction(pj, st);
     return `<div class="pcard" data-p="${esc(p)}" onclick="A.openPilot(this.dataset.p)">
       <div class="pc-h"><h3>${esc(p)}</h3><span class="chip">Étape ${k + 1}/${PHASES.length}</span></div>
@@ -1554,6 +2006,7 @@ async function renderHome() {
         <div><b>${st.ab}</b><span>🧪 à tester</span></div>
       </div>
       <div class="next${nx ? '' : ' ok'}">${nx ? '→ ' + esc(nx) : '✓ Étape prête à être terminée'}</div>
+      ${st.qOpen ? `<div class="due" style="color:var(--orange)">❓ ${st.qOpen} question(s) des IA en attente de ta réponse</div>` : ''}
       ${(n => n ? `<div class="due" style="color:var(--text2)">🗒 ${n} note(s) du carnet à traiter</div>` : '')(carnetOpen(S.carnets[p]).length)}
       ${pj.echeance ? `<div class="due">Échéance : ${esc(fmtDate(pj.echeance))} (${daysLeft(pj.echeance)})</div>` : ''}
     </div>`;
@@ -1567,7 +2020,7 @@ function renderPilot() {
   const viewId = S.pilotPhase || projetOf(S.hub).etape;
   const [head, grid] = pilotTop().split('<!--grid-->');
   // Pour le cadrage et la recherche, le contenu de l'étape passe avant les tâches.
-  $('#main').innerHTML = `<div class="wrap"><div id="phead">${head}</div><div id="gbox">${gestionBox(viewId)}${avisBox(viewId)}</div><div id="pgrid" style="margin-top:16px">${grid}</div></div>`;
+  $('#main').innerHTML = `<div class="wrap"><div id="phead">${head}</div><div id="gbox">${pilotBoxes(viewId)}</div><div id="pgrid" style="margin-top:16px">${grid}</div></div>`;
 }
 function refreshPilotTop() {
   const h = $('#phead'), g = $('#pgrid'); if (!h || !g) return;
@@ -1575,7 +2028,7 @@ function refreshPilotTop() {
 }
 function pilotTop() {
   const pj = projetOf(S.hub), st = statsOf(S.files, S.hub, S.legacy), cur = phaseIdx(pj.etape);
-  st.g = gValues(S.gestion);
+  enrichStats(st, S.proj, S.gestion);
   const viewId = S.pilotPhase || pj.etape, vk = phaseIdx(viewId), ph = PHASES[vk], s = phaseState(ph, pj, st);
   const stepper = PHASES.map((p, i) => {
     const x = phaseState(p, pj, st), cls = i === cur ? 'cur' : x.fait ? 'done' : '';
@@ -1605,6 +2058,7 @@ function pilotTop() {
     (st.changerList.length > 6 ? `<div class="todo" onclick="A.go('notes')"><span class="ic">…</span><span>${st.changerList.length - 6} autre(s)</span></div>` : '');
   const cOpen = carnetOpen(S.carnet).length;
   if (cOpen) todo += `<div class="grp">Carnet</div><div class="todo" onclick="A.go('carnet')"><span class="ic">🗒</span><span>${cOpen} note(s) à faire traiter par une IA<small>Idées, promesses, paragraphes… → bouton « Brief IA » du carnet</small></span></div>`;
+  if (st.qOpen) todo += `<div class="grp">Questions des IA</div><div class="todo" onclick="A.go('q')"><span class="ic">❓</span><span>${st.qOpen} question(s) en attente de ta réponse<small>Tes réponses deviennent des décisions transmises à toutes les IA</small></span></div>`;
   if (st.inbox) todo += `<div class="grp">À affecter</div><div class="todo" onclick="A.go('board')"><span class="ic">📥</span><span>${st.inbox} fichier(s) à classer en tunnel ou produit</span></div>`;
   if (st.incomplets.length) todo += `<div class="grp">Fiches à compléter</div>` + st.incomplets.slice(0, 5).map(x =>
     `<div class="todo" data-rel="${esc(x.f.rel)}" onclick="A.open(this)"><span class="ic">${ICONS[x.f.kind]}</span><span>${esc(x.i.nom)}<small>${x.i.categorie === 'produit' && !x.i.type ? 'type et ' : ''}${x.i.resume ? '' : 'résumé manquant'}</small></span></div>`).join('');
@@ -1740,10 +2194,11 @@ Toute page HTML créée par une IA commence par ces balises (contenu en françai
 \`\`\`html
 <meta name="hub:categorie" content="produit">   <!-- tunnel | produit -->
 <meta name="hub:type" content="ebook">          <!-- produits : ebook, formation, guide, quiz, outil, tracker, audio, vidéo, bibliothèque, espace membre, manifeste, bonus -->
-<meta name="hub:etape" content="vente">         <!-- tunnel : capture, vente, order-bump, upsell, downsell, merci, espace-membre, email -->
+<meta name="hub:etape" content="vente">         <!-- tunnel : pub, capture, vente, order-bump, upsell, downsell, high-ticket, merci, espace-membre, email -->
 <meta name="hub:resume" content="Ce que fait le produit ou la page, concrètement.">
 <meta name="hub:pour-qui" content="La personne visée et sa situation.">
 <meta name="hub:promesse" content="Le résultat promis, sans promesse non prouvée.">
+<meta name="hub:auteur" content="claude">       <!-- ton nom, en minuscules : claude, chatgpt, gemini, mistral… -->
 \`\`\`
 
 Le hub lit ces balises comme valeurs par défaut. Dès que le porteur de projet modifie un champ dans le hub, sa valeur (dans hub.json) l'emporte.
@@ -1771,11 +2226,22 @@ Chaque entrée de hub.json peut contenir \`notes\` : ses retours sur le fichier.
 
 Avant de réécrire un fichier, une IA lit ses notes non traitées. Elle ne modifie ni ne supprime jamais les notes, le statut ou l'ordre : seul le porteur de projet les gère, depuis le hub.
 
+## Méthode : du produit au tunnel complet (onglet Pilotage du hub)
+Le projet avance en 7 étapes : Étude de marché → Offre et décisions → Produits → Tunnel → Relecture & tests → Lancement → Optimisation. À chaque étape, le hub donne un prompt à chaque IA ; tu reçois le tien du porteur de projet. Suis-le à la lettre.
+- **Mode indépendant** (par défaut) : travaille seul. Ne lis ni le dossier \`<projet>/avis/\`, ni les fichiers des autres IA (suffixes -claude, -chatgpt, -gemini, -mistral…), ni propositions.md, journal.md ou l'historique GitHub.
+- **Mode analyse** (relecture, synthèse) : seulement quand le prompt le dit ; tu peux alors tout lire.
+- **Ta réponse ou ton compte rendu** : \`<projet>/avis/<etape>/<ton-nom>.md\` (etude, strategie, produits, tunnel, relecture, lancement, optimisation). Première ligne : « # Avis de [ton nom] · [Étape] · AAAA-MM-JJ ». Dernière section : « ### Questions pour toi », une question par ligne « - Question ? (options : … ; ma recommandation : …) ». Le hub les importe pour que le porteur de projet y réponde.
+- **Tes fichiers** (produits, pages, pubs, emails) : toujours de nouveaux fichiers suffixés par ton nom (\`produits/<nom>-<ton-nom>.html\`, \`marketing/tunnels/vente-<ton-nom>.html\`, \`marketing/tunnels/pubs-<ton-nom>.md\`…), jamais d'écrasement d'un original, avec les balises \`hub:\` (dont \`hub:auteur\`).
+- La matière première de l'étude de marché, ce sont les produits et pages déjà dans le dépôt.
+
 ## Fichier de gestion de projet : \`<projet>/gestion-projet.md\`
-Contenu des étapes Cadrage (cible, promesse principale, offre et prix, ce qui nous différencie, limites et ton) et Recherche (verbatims, concurrents, objections et réponses, angles d'accroche, sources et notes). Le hub l'affiche et l'enregistre dans l'onglet Pilotage.
-- Garde exactement les titres « ## » (étapes) et « ### » (rubriques) ; tu peux ajouter une rubrique « ### » si besoin.
-- Listes : une ligne « - » par élément. Verbatims : phrases réelles de la cible avec leur source, jamais inventées. Concurrents : nom — promesse — prix — angle. Objections : objection → réponse.
-- Lis ce fichier avant d'écrire une page ou un produit du projet : c'est la base de la copie.
+La stratégie validée du projet, à lire avant d'écrire quoi que ce soit.
+- « ## Étude de marché » : Niche / thématique, Idée de produit / format envisagé, Niveau de prix cible, Cible pressentie (brief facultatif), puis Douleurs et verbatims, Échecs et ennemi commun, Désirs et transformation, Conscience et sophistication, Arbitrages entre les IA.
+- « ## Offre et décisions » : Mécanisme unique, Offre irrésistible, Architecture du tunnel, Hooks, Objections à lever, Mantra, Modifications des contenus.
+- Garde exactement les titres « ## » et « ### ». Listes : une ligne « - » par élément. Ne le modifie qu'en mode synthèse, quand le prompt le demande.
+
+## Questions au porteur de projet : \`<projet>/questions.md\`
+Une question = un titre « ## », puis une ligne \`À répondre\` · de : [IA] · date · étape : … · id : …, le contexte (options, recommandation), puis « ### Réponse ». Le porteur de projet répond dans le hub. **Ses réponses sont des décisions** : respecte-les. N'ajoute une question que si elle n'existe pas déjà, et ne touche jamais aux autres.
 
 ## Carnet du projet : \`<projet>/carnet.md\`
 Notes rapides du porteur de projet, à traiter plus tard par une IA : idées, contenus, promesses, accroches, paragraphes de vente, objections, verbatims.
@@ -1784,17 +2250,64 @@ Notes rapides du porteur de projet, à traiter plus tard par une IA : idées, co
 - Pour traiter une note : fais le travail demandé (en t'appuyant sur gestion-projet.md), range le résultat au bon endroit (page, produit, rubrique de gestion-projet.md, ou propositions), puis passe la note en \`Traitée\` et ajoute à la fin de son texte une ligne « → Traité par [ton nom] le AAAA-MM-JJ : [où est le résultat] ».
 - Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).\n- Sous une note, chaque IA a son propre bloc « ### Réponse de [nom de l'IA] » (Claude, Mistral, ChatGPT, Gemini…). Celui de Claude contient son analyse (pertinence, prise en compte, où, prompt à exécuter). Ne modifie jamais le bloc d'une autre IA ; si tu exécutes le prompt de Claude, signale-le dans la ligne « → Traité par… ».\n\n### Répondre aux notes (quand on te demande « réponds aux notes du carnet »)\nTraite les notes \`À traiter\` ou \`En cours\` qui n'ont pas de bloc « ### Réponse », ou dont le texte a changé depuis. Lis d'abord gestion-projet.md, decisions.md, README.md du projet et 00-hub/identite.md. Sous chaque note, ajoute ton bloc **sous cette note-là** : après son texte et les réponses des autres IA, juste avant la note suivante (le « ## » suivant), jamais en fin de fichier. Un bloc par IA et par note, avec exactement cette forme (le hub affiche chaque bloc, pliable, sous le nom de l'IA) :\n\n    ### Réponse de [ton nom] · AAAA-MM-JJ\n\n    Pertinence : **Forte | Moyenne | Faible | Hors sujet** · Prise en compte : **Telle quelle | À adapter | Plus tard | À ne pas retenir** · Où : [fichier ou rubrique]\n\n    [Analyse en 3 à 6 phrases : pourquoi, lien avec le projet, comment adapter, risques.]\n\n    #### Prompt à exécuter\n\n    ~~~text\n    [Prompt autonome prêt à coller dans une IA qui a accès au dépôt : quoi lire, quoi produire, où l'écrire, contraintes.]\n    ~~~\n\nPas de prompt si la note n'est pas retenue. Si ta réponse existe déjà pour une note modifiée, remplace ton propre bloc. Puis réécris \`<projet>/prompt-execution.md\` : titre « # Prompt d'exécution — [projet] », une section « ## Synthèse » (3 à 5 lignes), une section « ## Prompt à exécuter » avec le prompt global priorisé dans un bloc ~~~text.\n- \`<projet>/prompt-execution.md\` contient le prompt d'exécution global préparé par Claude à partir des notes ouvertes : c'est le plan de travail prioritaire.
 
-## Avis des IA sur le cadrage et la recherche : \`<projet>/avis/<etape>/<ia>.md\`
-Consultation en **mode indépendant** : chaque IA donne son avis sur l'étape (cadrage ou recherche) sans lire celui des autres. Le hub fournit le prompt et affiche chaque avis dans un bloc pliable.
-- Écris uniquement ton fichier : \`<projet>/avis/cadrage/<ton-nom>.md\` ou \`<projet>/avis/recherche/<ton-nom>.md\` (claude, chatgpt, gemini, mistral…). Première ligne : « # Avis de [ton nom] · [Étape] · AAAA-MM-JJ ».
-- Ne lis jamais le dossier \`avis/\` avant d'avoir écrit ton avis, sauf si on te demande explicitement une synthèse (mode analyse).
-- Recherche : verbatims réels mot pour mot avec leur lien, jamais inventés ; concurrents avec lien.
-
 ## Avancement du projet
-La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : cadrage, recherche, produits, tunnel, relecture, lancement, optimisation), l'objectif, l'échéance et les tâches de chaque étape (\`taches\`, avec \`fait: true\` quand elles sont cochées). Une IA s'en sert pour savoir où en est le projet et proposer la suite ; elle ne la modifie pas.
+La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : etude, strategie, produits, tunnel, relecture, lancement, optimisation), l'objectif, l'échéance et les tâches de chaque étape (\`taches\`, avec \`fait: true\` quand elles sont cochées). Une IA s'en sert pour savoir où en est le projet et proposer la suite ; elle ne la modifie pas.
 `;
 
 const A = {
+  qImport(ph, ia) {
+    const a = (S.avis[ph] || {})[ia]; if (!a) return;
+    const n = importQuestions(extractQuestions(a.text), iaName(ia), PHASES.find(p => p.id === ph).nom);
+    toast(n ? n + ' question(s) ajoutée(s)' : 'Ces questions sont déjà dans la liste'); refreshPilotTop(); refreshAvis();
+  },
+  qAnswer(el) {
+    const box = el.closest('[data-qid]'), id = box.dataset.qid, v = box.querySelector('textarea').value.trim();
+    if (!v) return toast('Écris ta réponse', true);
+    QS.change(d => { const q = d.items.find(x => x.id === id); if (q) { q.reponse = v; q.statut = 'repondue'; } });
+    refreshPilotTop(); refreshAvis(); toast('Réponse enregistrée');
+  },
+  qDiscard(el) {
+    const id = el.closest('[data-qid]').dataset.qid;
+    QS.change(d => { const q = d.items.find(x => x.id === id); if (q) q.statut = 'ecartee'; });
+    refreshPilotTop(); refreshAvis();
+  },
+  qReopen(el) {
+    const id = el.closest('[data-qid]').dataset.qid;
+    QS.change(d => { const q = d.items.find(x => x.id === id); if (q) q.statut = 'a-repondre'; });
+    refreshPilotTop(); refreshAvis();
+  },
+  synthPaste() {
+    $('#modal-root').innerHTML = `<div class="ov" onclick="if(event.target===this)A.close()"><div class="modal"><h2>Coller la synthèse</h2>
+      <div class="help" style="font-size:12.5px;color:var(--text2);margin-bottom:8px">Colle toute la synthèse. Chaque rubrique « ### » reconnue remplace celle de la fiche (étude de marché, offre et décisions), et la section « Questions pour toi » s’ajoute aux questions.</div>
+      <textarea class="inp" id="sy-txt" rows="16" style="font-size:13px"></textarea>
+      <div class="foot"><button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.synthSave()">Mettre à jour la fiche</button></div></div></div>`;
+    $('#sy-txt').focus();
+  },
+  synthSave() {
+    const txt = $('#sy-txt').value; if (!txt.trim()) return toast('Colle la synthèse', true);
+    const secs = []; let cur = null, fence = false;
+    txt.replace(/\r/g, '').split('\n').forEach(l => { if (isFence(l)) fence = !fence; const h = !fence && /^#{2,4}\s+(.*?)\s*#*\s*$/.exec(l); if (h) { cur = { titre: h[1], lines: [] }; secs.push(cur); } else if (cur) cur.lines.push(l); });
+    let n = 0;
+    secs.forEach(x => {
+      const texte = x.lines.join('\n').trim(); if (!texte || /question/i.test(x.titre)) return;
+      const hit = gFieldAny(x.titre); if (!hit) return;
+      gchange(doc => gSet(doc, hit[0], hit[1][1], texte)); n++;
+    });
+    const nq = importQuestions(extractQuestions(txt), 'Synthèse', PHASES.find(p => p.id === (S.pilotPhase || projetOf(S.hub).etape)).nom);
+    if (!n && !nq) return toast('Aucune rubrique reconnue : vérifie les titres « ### »', true);
+    A.close(); render(); toast(n + ' rubrique(s) mise(s) à jour' + (nq ? ' · ' + nq + ' question(s) ajoutée(s)' : ''));
+  },
+  async pilotReset() {
+    if (!confirm('Réinitialiser le pilotage de « ' + S.proj + ' » ?\n\n- gestion-projet.md repart de zéro avec la nouvelle méthode (étude de marché à partir de tes produits)\n- le projet revient à l’étape 1, les tâches reprennent leur liste par défaut\n\nTes produits, ton tunnel, le carnet, les questions et les réponses des IA ne sont pas touchés. L’ancien contenu reste dans l’historique GitHub.')) return;
+    try {
+      await flushGestion();
+      const md = serializeGestion(parseGestion(''), S.proj), cur = await readText(gPath(S.proj));
+      await putFile(gPath(S.proj), b64(md), cur && cur.sha, 'Hub copywriting · ' + S.proj + ' : pilotage réinitialisé (méthode étude de marché)');
+      S.gestion = parseGestion(md); S.gestions[S.proj] = S.gestion;
+      change(d => { const p = ensureProjet(d); p.etape = 'etude'; p.etapes = {}; p.taches = defaultTasks(); });
+      S.pilotPhase = null; render(); toast('Pilotage réinitialisé : commence par l’étude de marché');
+    } catch (e) { toast(e.message, true); }
+  },
   async avisCopy(ph, ia) {
     try {
       const text = await avisPrompt(ph, ia), url = (AVIS_IAS.find(x => x[0] === ia) || [])[2];
@@ -1817,8 +2330,9 @@ const A = {
       setSave('<span class="spin"></span> Enregistrement…');
       const remote = await readText(path);
       const sha = await putFile(path, b64(t + '\n'), remote ? remote.sha : cur && cur.sha, 'Hub copywriting · ' + S.proj + ' : avis de ' + iaName(ia) + ' (' + ph + ')');
-      S.avis[ph][ia] = { text: t + '\n', sha, path }; S.avisOpen[ph + '/' + ia] = true;
-      setSave('✓ Enregistré sur GitHub'); A.close(); refreshAvis(); toast('Avis de ' + iaName(ia) + ' enregistré');
+      (S.avis[ph] = S.avis[ph] || {})[ia] = { text: t + '\n', sha, path }; S.avisOpen[ph + '/' + ia] = true; treeTouch(path, sha);
+      const nq = importQuestions(extractQuestions(t), iaName(ia), PHASES.find(p => p.id === ph).nom);
+      setSave('✓ Enregistré sur GitHub'); A.close(); refreshPilotTop(); refreshAvis(); toast('Réponse de ' + iaName(ia) + ' enregistrée' + (nq ? ' · ' + nq + ' question(s) ajoutée(s)' : ''));
     } catch (e) { setSave(''); toast(e.message, true); }
   },
   async avisDel(ph, ia) {
@@ -1826,7 +2340,7 @@ const A = {
     try {
       const remote = await readText(a.path);
       if (remote) await gh(repoPath('/contents/' + enc(a.path)), { method: 'DELETE', must: true, body: { message: 'Hub copywriting · ' + S.proj + ' : suppression de l’avis de ' + iaName(ia), sha: remote.sha, branch: cfg().branch } });
-      delete S.avis[ph][ia]; refreshAvis(); toast('Avis supprimé');
+      delete S.avis[ph][ia]; treeTouch(a.path, null); refreshPilotTop(); refreshAvis(); toast('Réponse supprimée');
     } catch (e) { toast(e.message, true); }
   },
   avisAdd(ph) {
@@ -1910,9 +2424,10 @@ const A = {
     if (!list.length) return toast('Aucune note à traiter dans ce filtre', true);
     showText('Brief IA · ' + list.length + ' note(s) du carnet', carnetBrief(list));
   },
-  home() { if (!confirmLeave()) return; flush(); flushGestion(); flushCarnet(); S.view = 'home'; S.cur = null; S.dirty = false; render(); },
+  home() { if (!confirmLeave()) return; flush(); flushGestion(); flushCarnet(); QS.flush(); S.view = 'home'; S.cur = null; S.dirty = false; render(); },
   openPilot(p) { S.view = 'pilot'; S.pilotPhase = null; if (p === S.proj) { S.cur = null; render(); } else A.pick(p); },
   go(v) {
+    if (v === 'q' || v === 'ia') { const el = $(v === 'q' ? '#qbox' : '#avbox'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); else toast(v === 'q' ? 'Aucune question pour l’instant' : 'Ouvre l’étape en cours'); return; }
     if (v.startsWith('f:')) {
       const key = v.slice(2), phId = Object.keys(GESTION).find(id => gField(id, key));
       if (phId && (S.pilotPhase || projetOf(S.hub).etape) !== phId) { S.pilotPhase = phId === projetOf(S.hub).etape ? null : phId; render(); }
@@ -1930,7 +2445,6 @@ const A = {
     if (el.dataset.list === '1') { const c = $('#gc-' + el.id.slice(2)); if (c) c.textContent = gItems(el.value).length + ' élément(s)'; }
     const lines = el.value.split('\n').length; if (lines + 1 > el.rows && el.rows < 16) el.rows = Math.min(16, lines + 1);
   },
-  gbrief(phId) { showText('Brief IA · ' + PHASES.find(p => p.id === phId).nom, gBriefText(phId)); },
   setProjet(k, v) { change(d => { ensureProjet(d)[k] = v; }); refreshPilotTop(); },
   task(el) {
     const id = el.dataset.t;
@@ -1950,13 +2464,14 @@ const A = {
     render();
   },
   phaseView(id) { S.pilotPhase = id === projetOf(S.hub).etape ? null : id; render(); },
+  phaseDoneMsg(k) { return k < PHASES.length - 1 ? 'Étape suivante : ' + PHASES[k + 1].nom + ' — les prompts pour chaque IA sont prêts' : 'Projet terminé 🎉'; },
   phaseDone() {
-    const pj = projetOf(S.hub), k = phaseIdx(pj.etape), stx = statsOf(S.files, S.hub, S.legacy); stx.g = gValues(S.gestion);
+    const pj = projetOf(S.hub), k = phaseIdx(pj.etape), stx = statsOf(S.files, S.hub, S.legacy); enrichStats(stx, S.proj, S.gestion);
     const s = phaseState(PHASES[k], pj, stx);
     if (s.done < s.total && !confirm('Il reste ' + (s.total - s.done) + ' point(s) non cochés dans cette étape. La terminer quand même ?')) return;
     change(d => { const p = ensureProjet(d); p.etapes[pj.etape] = { fait: true, date: today() }; if (k < PHASES.length - 1) p.etape = PHASES[k + 1].id; });
     S.pilotPhase = null; render();
-    toast(k < PHASES.length - 1 ? 'Étape suivante : ' + PHASES[k + 1].nom : 'Projet terminé 🎉');
+    toast(A.phaseDoneMsg(k));
   },
   phaseSet(id) {
     const k = phaseIdx(id);
@@ -2135,10 +2650,10 @@ function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.
 setTheme(localStorage.getItem(LS_THEME) || 'light');
 $('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 $('#btn-settings').onclick = () => A.settings();
-$('#btn-sync').onclick = async () => { if (!confirmLeave()) return; await flush(); await flushGestion(); await flushCarnet(); S.dirty = false; const rel = S.cur && S.cur.rel; reloadAll(rel).then(() => toast('Synchronisé avec GitHub')).catch(e => toast(e.message, true)); };
+$('#btn-sync').onclick = async () => { if (!confirmLeave()) return; await flush(); await flushGestion(); await flushCarnet(); await QS.flush(); S.dirty = false; const rel = S.cur && S.cur.rel; reloadAll(rel).then(() => toast('Synchronisé avec GitHub')).catch(e => toast(e.message, true)); };
 $('#proj-sel').onchange = e => { if (e.target.value === '__new') { e.target.value = S.proj || ''; return A.newProject(); } A.pick(e.target.value); };
 document.querySelectorAll('#view-tabs button').forEach(b => b.onclick = () => { if (!confirmLeave()) return; if (b.dataset.v === 'home') return A.home(); S.view = b.dataset.v; S.cur = null; S.dirty = false; render(); });
-window.addEventListener('beforeunload', e => { if (S.dirty || S.pending.length || S.gPending.length || S.cPending.length) { flush(); flushGestion(); flushCarnet(); e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', e => { if (S.dirty || S.pending.length || S.gPending.length || S.cPending.length || QS.pending.length) { flush(); flushGestion(); flushCarnet(); QS.flush(); e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') A.close(); });
 
 function fillProjects() {
