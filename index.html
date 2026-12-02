@@ -1533,7 +1533,7 @@ function downloadText(name, text) { const a = document.createElement('a'); a.hre
 // Les IA lisent les produits directement dans le dépôt : d'abord le README du dossier produits, puis chaque fichier.
 function productsRef(inclV, ia) {
   const items = pfItems(inclV), readme = `${S.proj}/produits/README.md`, hasReadme = S.tree.some(e => e.path === readme);
-  if (NO_REPO.includes(ia)) return `Les produits sont dans le dépôt GitHub ${cfg().repo}, dossier ${S.proj}/produits/ (liste ci-dessous). Si tu peux y accéder, lis ${hasReadme ? readme + ', puis ' : ''}chaque fichier en entier, un par un. Si tu n’y as pas accès, dis-le moi en une phrase et arrête-toi : n’invente jamais le contenu d’un produit.
+  if (NO_REPO.includes(ia)) return `Les produits sont dans mon Google Drive, dossier « ${S.proj.toUpperCase()} » : un Google Doc par produit, et « 00 — LIS-MOI · Produits ${S.proj.toUpperCase()} » qui les liste. Lis d’abord ce LIS-MOI, puis chaque Google Doc en entier, un par un, sans en sauter. Si tu n’y as pas accès, dis-le moi en une phrase et arrête-toi : n’invente jamais le contenu d’un produit.
 
 Fichiers (${items.length}) :
 ${items.map(x => `- ${S.proj}/${x.f.rel} · « ${x.i.nom} »`).join('\n') || '(aucun)'}`;
