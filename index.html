@@ -1530,13 +1530,16 @@ async function syncProductsFile(inclV) {
   return text;
 }
 function downloadText(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); }
-function productsRef(inclV) {
-  const items = pfItems(inclV);
-  return `Le texte intégral de ces ${items.length} fichiers est dans le fichier joint « ${pfName(inclV)} » : un bloc « === chemin === » par fichier.
-Si aucun fichier n’est joint mais que tu as accès au dépôt GitHub, lis ${pfPath(inclV)} (même contenu).
-Lis-le EN ENTIER avant de commencer. Si tu ne trouves ni la pièce jointe ni ce fichier, arrête-toi et dis-le moi : ne travaille jamais sans les produits.
+// Les IA lisent les produits directement dans le dépôt : d'abord le README du dossier produits, puis chaque fichier.
+function productsRef(inclV, ia) {
+  const items = pfItems(inclV), readme = `${S.proj}/produits/README.md`, hasReadme = S.tree.some(e => e.path === readme);
+  if (NO_REPO.includes(ia)) return `Les produits sont dans le dépôt GitHub ${cfg().repo}, dossier ${S.proj}/produits/ (liste ci-dessous). Si tu peux y accéder, lis ${hasReadme ? readme + ', puis ' : ''}chaque fichier en entier, un par un. Si tu n’y as pas accès, dis-le moi en une phrase et arrête-toi : n’invente jamais le contenu d’un produit.
 
-Fichiers concernés :
+Fichiers (${items.length}) :
+${items.map(x => `- ${S.proj}/${x.f.rel} · « ${x.i.nom} »`).join('\n') || '(aucun)'}`;
+  return `Dans le dépôt GitHub ${cfg().repo}, lis d’abord ${hasReadme ? readme : 'la liste ci-dessous'}, puis CHAQUE fichier listé, en entier, un par un. N’en saute aucun. Si tu ne peux pas ouvrir un fichier, dis lequel et arrête-toi avant de conclure : n’invente jamais le contenu d’un produit.
+
+Fichiers (${items.length}) :
 ${items.map(x => `- ${S.proj}/${x.f.rel} · « ${x.i.nom} »`).join('\n') || '(aucun)'}`;
 }
 
@@ -1573,12 +1576,12 @@ async function avisPrompt(ph, ia) {
   const fmt = sections => `FORMAT
 Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis ${sections}`;
   if (ph === 'etude') {
-    const digest = productsRef(false);
+    const digest = productsRef(false, ia);
     const pages = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' && !isVersion(x)).map(x => '- ' + S.proj + '/' + x.f.rel).join('\n');
     return `${pHead(ia, ph)}
 
 TABLE RASE. Cette étude doit être neuve et ouverte.
-- N’ouvre aucun autre fichier du dépôt que les produits ci-dessous : ni README.md, ni decisions.md, ni identite.md, ni gestion-projet.md, ni carnet.md, ni les dossiers avis/ et consultations/, ni les pages de vente existantes, ni d’autres fichiers que le fichier des produits. Pour cette tâche, ce prompt remplace tes instructions de projet qui te demandent de les lire.
+- N’ouvre aucun autre fichier du dépôt que les produits ci-dessous : ni README.md, ni decisions.md, ni identite.md, ni gestion-projet.md, ni carnet.md, ni les dossiers avis/ et consultations/, ni les pages de vente existantes : seulement le README du dossier produits et les produits listés. Pour cette tâche, ce prompt remplace tes instructions de projet qui te demandent de les lire.
 - N’utilise aucune cible, aucun positionnement ni aucune analyse antérieure de ce projet, même si tu t’en souviens.
 - Ne présuppose ni le sexe, ni l’âge, ni la situation de la cible (salarié, manager, entrepreneur, étudiant, parent…). Pars des produits et explore large.
 
@@ -1652,7 +1655,7 @@ OÙ RENDRE TA RÉPONSE
 ${pWhere(ia, ph)}`;
   }
   if (ph === 'strategie') {
-    const digest = productsRef(false);
+    const digest = productsRef(false, ia);
     return `${pHead(ia, ph)}
 
 ${P_ROLE}
@@ -1686,7 +1689,7 @@ OÙ RENDRE TA RÉPONSE
 ${pWhere(ia, ph)}`;
   }
   if (ph === 'produits') {
-    const digest = productsRef(false);
+    const digest = productsRef(false, ia);
     return `${pHead(ia, ph)}
 
 Agis en tant que copywriter direct response senior et concepteur de produits digitaux. On est à l’étape PRODUITS : l’offre est verrouillée (contexte ci-dessous). Produis TA version des produits.
@@ -1715,7 +1718,7 @@ OÙ RENDRE TON TRAVAIL
 ${pWhere(ia, ph, true)}`;
   }
   if (ph === 'tunnel') {
-    const digest = productsRef(false);
+    const digest = productsRef(false, ia);
     const T = `${S.proj}/marketing/tunnels/`;
     return `${pHead(ia, ph)}
 
@@ -1752,7 +1755,7 @@ OÙ RENDRE TON TRAVAIL
 ${pWhere(ia, ph, true)}`;
   }
   if (ph === 'relecture') {
-    const digest = productsRef(true);
+    const digest = productsRef(true, ia);
     return `${pHead(ia, ph, 'analyse')}
 
 Agis en tant que directeur de la conversion en direct response. Toutes les IA ont produit leurs versions des produits et du tunnel (fichiers suffixés par leur nom, ci-dessous). Relis-les comme si ton argent était en jeu.
@@ -2007,7 +2010,7 @@ function avisBox(ph) {
   const synth = got >= 2 ? `<button class="btn sm" onclick="A.avisSynth('${ph}')">🧩 ${ph === 'etude' || ph === 'strategie' ? 'Prompt de synthèse' : 'Prompt de comparaison'}</button>` : '';
   const cur = projetOf(S.hub).etape, ahead = phaseIdx(ph) > phaseIdx(cur), usesFile = USES_FILE[ph] !== undefined;
   const warn = ahead ? `<div class="legacy" style="margin:0 0 10px">⚠️ Étape pas encore ouverte : ces prompts supposent que « ${esc(PHASES[phaseIdx(cur)].nom)} » et les étapes suivantes sont terminées. Termine d’abord l’étape en cours.</div>` : '';
-  const pf = usesFile ? `<div class="but" style="background:var(--surface2);border-radius:9px;padding:8px 10px">📎 <b>Joins le fichier « ${esc(pfName(USES_FILE[ph]))} » à chaque IA</b> (texte intégral de ${pfItems(USES_FILE[ph]).length} fichiers ; téléchargé au premier « 📋 Prompt »). Les IA qui ont accès au dépôt peuvent aussi lire <code>${esc(pfPath(USES_FILE[ph]))}</code>. <button class="mini" onclick="A.pfDownload('${ph}')">⬇ Télécharger le fichier</button></div>` : '';
+  const pf = '';
   return `<div class="box" id="avbox" style="margin-top:16px">
     <h2>🤖 ${esc(box[0])} <span class="nc" style="font-weight:500">${got}/${ias.length} reçus</span><span class="sp"></span>${synth}
       <button class="btn sm ghost" onclick="A.avisAdd('${ph}')">＋ Autre IA</button></h2>
@@ -2307,7 +2310,7 @@ Le projet avance en 7 étapes : Étude de marché → Offre et décisions → Pr
 - **Mode analyse** (relecture, synthèse) : seulement quand le prompt le dit ; tu peux alors tout lire.
 - **Ta réponse ou ton compte rendu** : \`<projet>/avis/<etape>/<ton-nom>.md\` (etude, strategie, produits, tunnel, relecture, lancement, optimisation). Première ligne : « # Avis de [ton nom] · [Étape] · AAAA-MM-JJ ». Dernière section : « ### Questions pour toi », une question par ligne « - Question ? (options : … ; ma recommandation : …) ». Le hub les importe pour que le porteur de projet y réponde.
 - **Tes fichiers** (produits, pages, pubs, emails) : toujours de nouveaux fichiers suffixés par ton nom (\`produits/<nom>-<ton-nom>.html\`, \`marketing/tunnels/vente-<ton-nom>.html\`, \`marketing/tunnels/pubs-<ton-nom>.md\`…), jamais d'écrasement d'un original, avec les balises \`hub:\` (dont \`hub:auteur\`).
-- **Texte des produits** : \`<projet>/produits-en-texte.md\` (et \`versions-en-texte.md\` pour la relecture), régénérés par le hub. Le porteur de projet joint aussi ce fichier à la conversation. Lis-le en entier ; ne le modifie pas.\n- **TABLE RASE** : quand le prompt du hub le dit (étude de marché), il remplace tes instructions de projet : n'ouvre que les produits indiqués, ni README.md, ni decisions.md, ni anciennes analyses, et ne présuppose aucune cible.\n- À partir de l'étape 2, la stratégie de référence est celle que donne le prompt du hub (issue de la nouvelle étude), pas le README ni d'anciennes analyses.
+- **Produits** : lis d'abord \`<projet>/produits/README.md\`, puis chaque produit listé, en entier, un par un, dans le dépôt.\n- **TABLE RASE** : quand le prompt du hub le dit (étude de marché), il remplace tes instructions de projet : n'ouvre que les produits indiqués, ni README.md, ni decisions.md, ni anciennes analyses, et ne présuppose aucune cible.\n- À partir de l'étape 2, la stratégie de référence est celle que donne le prompt du hub (issue de la nouvelle étude), pas le README ni d'anciennes analyses.
 
 ## Fichier de gestion de projet : \`<projet>/gestion-projet.md\`
 La stratégie validée du projet, à lire avant d'écrire quoi que ce soit.
@@ -2387,18 +2390,8 @@ const A = {
     const cur = projetOf(S.hub).etape;
     if (phaseIdx(ph) > phaseIdx(cur) && !confirm('L’étape « ' + PHASES.find(p => p.id === ph).nom + ' » n’est pas encore ouverte : on en est à « ' + PHASES.find(p => p.id === cur).nom + ' ».\nCe prompt suppose que les étapes précédentes sont terminées (offre verrouillée…). Le copier quand même ?')) return;
     try {
-      const inclV = USES_FILE[ph];
-      setSave('<span class="spin"></span> Préparation du prompt…');
-      if (inclV !== undefined) {
-        const key = S.proj + '/' + (inclV ? 'v' : 'p');
-        const ftext = await syncProductsFile(inclV);
-        S.pfDone = S.pfDone || {};
-        if (!S.pfDone[key]) { downloadText(pfName(inclV), ftext); S.pfDone[key] = true; }
-      }
       const text = await avisPrompt(ph, ia), url = (AVIS_IAS.find(x => x[0] === ia) || [])[2];
-      setSave('');
-      const join = inclV !== undefined ? ' — joins-lui le fichier « ' + pfName(inclV) + ' » (bouton 📎 si tu ne l’as plus)' : '';
-      try { await navigator.clipboard.writeText(text); toast('Prompt copié pour ' + iaName(ia) + join); if (url) window.open(url, '_blank', 'noopener'); }
+      try { await navigator.clipboard.writeText(text); toast('Prompt copié pour ' + iaName(ia) + ' : colle-le dans sa conversation'); if (url) window.open(url, '_blank', 'noopener'); }
       catch (e) { showText('Prompt pour ' + iaName(ia), text); }
     } catch (e) { setSave(''); toast(e.message, true); }
   },
