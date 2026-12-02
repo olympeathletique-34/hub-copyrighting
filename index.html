@@ -215,6 +215,8 @@ main{flex:1;min-height:0;overflow:auto}
 .ai-b.err{background:var(--red-soft);color:var(--red)}
 .ai-tag{margin-top:8px;font-size:12.5px;color:var(--accent-text);background:var(--accent-soft);border-radius:8px;padding:4px 9px;display:inline-block}
 .rep{margin-top:10px;border-top:1px dashed var(--border);padding-top:8px}
+.avis summary{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.avis{border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin-top:8px}
 .rep summary{cursor:pointer;font-size:13px;color:var(--text2)}
 .md{margin-top:6px;font-size:13.5px;line-height:1.5;overflow-wrap:anywhere}
 .md .ml{height:7px}.md .mh{font-weight:700;margin-top:4px}.md .mli{padding-left:12px;text-indent:-10px}
@@ -280,7 +282,7 @@ const IGNORE = ['hub.json','produits.json','tunnel.json','README.md','.gitkeep']
 const LOOSE_EXT = ['html','htm','pdf','docx','doc','odt','xlsx','xls','ods','pptx','ppt','epub','mp4','mov','webm','m4v','mp3','wav','m4a','ogg','zip'];
 const HUB_INFO = 'Fiches du hub copywriting (hub-copyrighting.vercel.app). Clé = chemin du fichier dans ce dossier projet. Champs : categorie (tunnel | produit | archive | vide = à affecter), nom, type (produits), role (produits), etape (tunnel), ordre, statut (brouillon | a-revoir | valide), resume, pour_qui, promesse, notes ; clé « projet » : étape en cours, objectif, échéance et tâches du projet (géré par le porteur de projet). Les IA peuvent ajouter ou compléter resume / pour_qui / promesse / type ; elles ne suppriment jamais les notes du porteur de projet. Voir 00-hub/FICHES-HUB.md.';
 
-const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
+const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, avis: { cadrage: {}, recherche: {} }, avisOpen: {}, avisExtra: [], exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
   cur: null, curText: null, curBlobUrl: null, mode: 'apercu', mobile: false, dirty: false, ntype: 'changer', nfilter: 'open',
   pending: [], flushTimer: null, flushing: null, showArch: false };
 
@@ -463,6 +465,7 @@ async function openProject(name) {
     has(CARNET_FILE) ? readText(pre + CARNET_FILE) : null,
     has(EXEC_FILE) ? readText(pre + EXEC_FILE).catch(() => null) : null
   ]);
+  S.avis = await loadAvis(name); S.avisExtra = [];
   S.exec = parseExec(execF && execF.text); S.aiError = null; S.aiBlocked = false; clearTimeout(S.aiTimer);
   S.carnet = parseCarnet(carn && carn.text); S.carnets[name] = S.carnet;
   S.gestion = parseGestion(gest && gest.text); S.gestions[name] = S.gestion;
@@ -1359,7 +1362,8 @@ function reponseHtml(n) {
 const iaIcon = a => ({ claude: '🟠', mistral: '🟧', chatgpt: '🟢', gemini: '🔷' })[String(a).toLowerCase()] || '🤖';
 // Markdown minimal pour lire les réponses (gras, italique, code, citations, listes, sous-titres). Tout est échappé d'abord.
 function mdLite(t) {
-  const inl = x => esc(x).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/`([^`]+)`/g, '<code>$1</code>');
+  const inl = x => esc(x).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>').replace(/`([^`]+)`/g, '<code>$1</code>');
   let fence = false;
   return String(t || '').split('\n').map(l => {
     if (isFence(l)) { fence = !fence; return ''; }
@@ -1396,6 +1400,116 @@ function carnetBrief(list) {
   });
   return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }
+
+/* ------------- avis indépendants des IA sur le cadrage et la recherche ------------- */
+// Un fichier par IA et par étape : <projet>/avis/<etape>/<ia>.md. Aucune IA ne lit l'avis des autres.
+const AVIS_IAS = [['claude', 'Claude', 'https://claude.ai/new'], ['chatgpt', 'ChatGPT', 'https://chatgpt.com/'], ['gemini', 'Gemini', 'https://gemini.google.com/app'], ['mistral', 'Mistral', 'https://chat.mistral.ai/chat']];
+const NO_REPO = ['gemini']; // IA sans accès au dépôt : elle répond dans sa conversation, tu colles la réponse dans le hub
+const avisPath = (proj, ph, ia) => `${proj}/avis/${ph}/${ia}.md`;
+const iaName = ia => (AVIS_IAS.find(x => x[0] === ia) || [, ia.charAt(0).toUpperCase() + ia.slice(1)])[1];
+async function loadAvis(proj) {
+  const re = new RegExp('^' + proj.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/avis/(cadrage|recherche)/([\\w-]+)\\.md$');
+  const found = S.tree.filter(e => e.type === 'blob' && re.test(e.path));
+  const out = { cadrage: {}, recherche: {} };
+  await Promise.all(found.map(async e => { const m = re.exec(e.path); try { out[m[1]][m[2]] = { text: await readBlobText(e.sha), sha: e.sha, path: e.path }; } catch (err) {} }));
+  return out;
+}
+function avisDate(t) { const m = /\b(\d{4}-\d{2}-\d{2})\b/.exec(String(t || '').split('\n').slice(0, 3).join(' ')); return m ? m[1] : ''; }
+function avisBody(t) { return String(t || '').replace(/^\s*#\s+Avis[^\n]*\n+/, '').replace(/^#{1,2}\s+/gm, '### '); }
+function avisIas(ph) {
+  const got = Object.keys(S.avis[ph] || {});
+  return AVIS_IAS.map(x => x[0]).concat(got.filter(ia => !AVIS_IAS.some(x => x[0] === ia))).concat((S.avisExtra || []).filter(ia => !got.includes(ia) && !AVIS_IAS.some(x => x[0] === ia)));
+}
+async function avisPrompt(ph, ia) {
+  const P = PHASES.find(p => p.id === ph), v = gValues(S.gestion), name = iaName(ia), path = avisPath(S.proj, ph, ia);
+  const show = id => GESTION[id].map(f => `### ${f[1]}\n${v[id][f[0]].texte || '(vide)'}`).join('\n\n');
+  const contexte = await buildContext();
+  const ask = ph === 'cadrage'
+    ? `Pour chaque rubrique du cadrage (${GESTION.cadrage.map(f => f[1]).join(', ')}) :
+- ce qui est solide ;
+- ce qui est faible, flou ou risqué ;
+- ta proposition concrète, prête à reprendre (rédigée, pas des pistes vagues).
+Puis : les 3 risques principaux du projet tel qu'il est cadré, et 3 hypothèses à tester en A/B.`
+    : `Fais la recherche avec de VRAIS éléments, chacun avec sa source (lien) :
+- Verbatims : au moins 10 phrases réellement écrites par la cible (forums, avis, Reddit, YouTube…), mot pour mot, avec le lien. N'en invente aucune.
+- Concurrents : au moins 3, une ligne chacun : nom — promesse — prix — angle — lien.
+- Objections et réponses : une ligne par objection : objection → réponse.
+- Angles d'accroche : 3 à 5, appuyés sur les verbatims.
+Signale clairement ce que tu n'as pas pu vérifier. Puis donne ton avis sur la recherche déjà faite (ci-dessous) : ce qui manque, ce qui est douteux.`;
+  const where = NO_REPO.includes(ia)
+    ? `Donne-moi ta réponse complète dans la conversation, prête à coller.`
+    : `Si tu peux écrire dans le dépôt GitHub ${cfg().repo}, écris ta réponse dans ${path}, et uniquement ce fichier (un commit signé « ${name} · avis ${P.nom.toLowerCase()} »). Sinon, donne-moi ta réponse complète dans la conversation, prête à coller.`;
+  return `Tu es ${name}, contributeur du projet ${S.proj}.
+
+CONSULTATION EN MODE INDÉPENDANT — étape « ${P.nom} ».
+Donne TON avis, seul. Ne lis pas l'avis des autres IA : ni le dossier ${S.proj}/avis/, ni propositions.md, ni journal.md, ni l'historique GitHub. Tout le contexte utile est ci-dessous.
+
+<contexte_du_projet>
+${contexte.slice(0, 100000)}
+</contexte_du_projet>
+
+<etape_${ph}_actuelle>
+${show(ph)}
+</etape_${ph}_actuelle>
+${ph === 'recherche' ? `\n<cadrage>\n${show('cadrage')}\n</cadrage>\n` : ''}
+CE QUE JE TE DEMANDE
+${ask}
+
+RÈGLES
+- Respecte les décisions verrouillées (decisions.md) ; si tu n'es pas d'accord, dis-le clairement.
+- Aucune promesse médicale, thérapeutique, scientifique ou de revenus non prouvée.
+- Distingue les faits sourcés des hypothèses.
+- Français, ton direct, phrases courtes, pas de remplissage.
+
+FORMAT
+Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis une section « ### » par rubrique${ph === 'cadrage' ? ', puis « ### Risques » et « ### À tester »' : ''}.
+
+OÙ RENDRE TA RÉPONSE
+${where}`;
+}
+function avisSynthPrompt(ph) {
+  const P = PHASES.find(p => p.id === ph), v = gValues(S.gestion), got = Object.keys(S.avis[ph] || {});
+  const show = id => GESTION[id].map(f => `### ${f[1]}\n${v[id][f[0]].texte || '(vide)'}`).join('\n\n');
+  return `Projet ${S.proj} (dépôt ${cfg().repo}). MODE ANALYSE : synthèse des avis indépendants sur l'étape « ${P.nom} ».
+
+Voici le contenu actuel de l'étape, puis l'avis de chaque IA (${got.map(iaName).join(', ')}), donnés sans se lire.
+
+<etape_actuelle>
+${show(ph)}
+</etape_actuelle>
+
+${got.map(ia => `<avis ia="${iaName(ia)}">\n${S.avis[ph][ia].text.trim()}\n</avis>`).join('\n\n')}
+
+CE QUE JE TE DEMANDE
+1. Points de consensus : ce sur quoi les IA s'accordent.
+2. Divergences : qui dit quoi, et ton arbitrage argumenté.
+3. Ce qui est sourcé et ce qui reste à vérifier (ne reprends aucun verbatim ou chiffre sans source).
+4. La version finale de chaque rubrique de l'étape (${GESTION[ph].map(f => f[1]).join(', ')}), prête à remplacer le contenu de ${gPath(S.proj)} (titres « ### » identiques, une ligne « - » par élément dans les listes).
+Si tu peux écrire dans le dépôt, mets à jour la section « ## ${P.nom} » de ${gPath(S.proj)} sans toucher au reste ; sinon, donne-moi la section complète prête à coller.
+Français, ton direct.`;
+}
+function avisBox(ph) {
+  if (!GESTION[ph]) return '';
+  const P = PHASES.find(p => p.id === ph), ias = avisIas(ph), got = Object.keys(S.avis[ph] || {}).length;
+  const blocks = ias.map(ia => {
+    const a = (S.avis[ph] || {})[ia], key = ph + '/' + ia;
+    const btns = `<span class="sp"></span>
+      <button class="mini" title="Copier le prompt pour ${esc(iaName(ia))} et ouvrir sa conversation" onclick="event.preventDefault();event.stopPropagation();A.avisCopy('${ph}','${esc(ia)}')">📋 Prompt</button>
+      <button class="mini" title="Coller la réponse de ${esc(iaName(ia))}" onclick="event.preventDefault();event.stopPropagation();A.avisPaste('${ph}','${esc(ia)}')">⤵ ${a ? 'Remplacer' : 'Coller l’avis'}</button>
+      ${a ? `<button class="mini" title="Supprimer cet avis" onclick="event.preventDefault();event.stopPropagation();A.avisDel('${ph}','${esc(ia)}')">🗑</button>` : ''}`;
+    return `<details class="rep avis"${a && S.avisOpen[key] ? ' open' : ''} ontoggle="S.avisOpen['${key}']=this.open"${a ? '' : ' style="pointer-events:auto"'}>
+      <summary>${iaIcon(ia)} <b>Avis de ${esc(iaName(ia))}</b> <span style="color:var(--text3)">${a ? '· ' + esc(avisDate(a.text) || 'reçu') : '· pas encore d’avis'}${NO_REPO.includes(ia) && !a ? ' · copier-coller' : ''}</span>${btns}</summary>
+      ${a ? `<div class="md">${mdLite(avisBody(a.text))}</div>` : ''}</details>`;
+  }).join('');
+  return `<div class="box" id="avbox" style="margin-top:16px">
+    <h2>Avis des IA · ${esc(P.nom)} <span class="nc" style="font-weight:500">${got}/${ias.length} reçus</span><span class="sp"></span>
+      ${got >= 2 ? `<button class="btn sm" onclick="A.avisSynth('${ph}')">🧩 Prompt de synthèse</button>` : ''}
+      <button class="btn sm ghost" onclick="A.avisAdd('${ph}')">＋ Autre IA</button></h2>
+    <div class="but">Chaque IA donne son avis sans lire celui des autres. « 📋 Prompt » copie sa consigne et ouvre sa conversation. Elle écrit son avis dans <code>${esc(S.proj)}/avis/${ph}/</code> si elle a accès au dépôt (puis ↻ Synchroniser), sinon colle sa réponse avec « ⤵ ».</div>
+    ${blocks}
+  </div>`;
+}
+function refreshAvis() { const b = $('#avbox'); if (b) b.outerHTML = avisBox(S.pilotPhase || projetOf(S.hub).etape); }
 
 async function loadHubs() {
   const has = p => S.tree.some(e => e.path === gPath(p)), hasC = p => S.tree.some(e => e.path === cPath(p));
@@ -1453,7 +1567,7 @@ function renderPilot() {
   const viewId = S.pilotPhase || projetOf(S.hub).etape;
   const [head, grid] = pilotTop().split('<!--grid-->');
   // Pour le cadrage et la recherche, le contenu de l'étape passe avant les tâches.
-  $('#main').innerHTML = `<div class="wrap"><div id="phead">${head}</div><div id="gbox">${gestionBox(viewId)}</div><div id="pgrid" style="margin-top:16px">${grid}</div></div>`;
+  $('#main').innerHTML = `<div class="wrap"><div id="phead">${head}</div><div id="gbox">${gestionBox(viewId)}${avisBox(viewId)}</div><div id="pgrid" style="margin-top:16px">${grid}</div></div>`;
 }
 function refreshPilotTop() {
   const h = $('#phead'), g = $('#pgrid'); if (!h || !g) return;
@@ -1670,11 +1784,58 @@ Notes rapides du porteur de projet, à traiter plus tard par une IA : idées, co
 - Pour traiter une note : fais le travail demandé (en t'appuyant sur gestion-projet.md), range le résultat au bon endroit (page, produit, rubrique de gestion-projet.md, ou propositions), puis passe la note en \`Traitée\` et ajoute à la fin de son texte une ligne « → Traité par [ton nom] le AAAA-MM-JJ : [où est le résultat] ».
 - Ne supprime jamais une note, ne change ni son id ni son texte d'origine : ajoute en dessous. Tu peux ajouter une note (même format, sans id : le hub en créera un).\n- Sous une note, chaque IA a son propre bloc « ### Réponse de [nom de l'IA] » (Claude, Mistral, ChatGPT, Gemini…). Celui de Claude contient son analyse (pertinence, prise en compte, où, prompt à exécuter). Ne modifie jamais le bloc d'une autre IA ; si tu exécutes le prompt de Claude, signale-le dans la ligne « → Traité par… ».\n\n### Répondre aux notes (quand on te demande « réponds aux notes du carnet »)\nTraite les notes \`À traiter\` ou \`En cours\` qui n'ont pas de bloc « ### Réponse », ou dont le texte a changé depuis. Lis d'abord gestion-projet.md, decisions.md, README.md du projet et 00-hub/identite.md. Sous chaque note, ajoute ton bloc **sous cette note-là** : après son texte et les réponses des autres IA, juste avant la note suivante (le « ## » suivant), jamais en fin de fichier. Un bloc par IA et par note, avec exactement cette forme (le hub affiche chaque bloc, pliable, sous le nom de l'IA) :\n\n    ### Réponse de [ton nom] · AAAA-MM-JJ\n\n    Pertinence : **Forte | Moyenne | Faible | Hors sujet** · Prise en compte : **Telle quelle | À adapter | Plus tard | À ne pas retenir** · Où : [fichier ou rubrique]\n\n    [Analyse en 3 à 6 phrases : pourquoi, lien avec le projet, comment adapter, risques.]\n\n    #### Prompt à exécuter\n\n    ~~~text\n    [Prompt autonome prêt à coller dans une IA qui a accès au dépôt : quoi lire, quoi produire, où l'écrire, contraintes.]\n    ~~~\n\nPas de prompt si la note n'est pas retenue. Si ta réponse existe déjà pour une note modifiée, remplace ton propre bloc. Puis réécris \`<projet>/prompt-execution.md\` : titre « # Prompt d'exécution — [projet] », une section « ## Synthèse » (3 à 5 lignes), une section « ## Prompt à exécuter » avec le prompt global priorisé dans un bloc ~~~text.\n- \`<projet>/prompt-execution.md\` contient le prompt d'exécution global préparé par Claude à partir des notes ouvertes : c'est le plan de travail prioritaire.
 
+## Avis des IA sur le cadrage et la recherche : \`<projet>/avis/<etape>/<ia>.md\`
+Consultation en **mode indépendant** : chaque IA donne son avis sur l'étape (cadrage ou recherche) sans lire celui des autres. Le hub fournit le prompt et affiche chaque avis dans un bloc pliable.
+- Écris uniquement ton fichier : \`<projet>/avis/cadrage/<ton-nom>.md\` ou \`<projet>/avis/recherche/<ton-nom>.md\` (claude, chatgpt, gemini, mistral…). Première ligne : « # Avis de [ton nom] · [Étape] · AAAA-MM-JJ ».
+- Ne lis jamais le dossier \`avis/\` avant d'avoir écrit ton avis, sauf si on te demande explicitement une synthèse (mode analyse).
+- Recherche : verbatims réels mot pour mot avec leur lien, jamais inventés ; concurrents avec lien.
+
 ## Avancement du projet
 La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : cadrage, recherche, produits, tunnel, relecture, lancement, optimisation), l'objectif, l'échéance et les tâches de chaque étape (\`taches\`, avec \`fait: true\` quand elles sont cochées). Une IA s'en sert pour savoir où en est le projet et proposer la suite ; elle ne la modifie pas.
 `;
 
 const A = {
+  async avisCopy(ph, ia) {
+    try {
+      const text = await avisPrompt(ph, ia), url = (AVIS_IAS.find(x => x[0] === ia) || [])[2];
+      try { await navigator.clipboard.writeText(text); toast('Prompt copié pour ' + iaName(ia) + ' : colle-le dans sa conversation'); if (url) window.open(url, '_blank', 'noopener'); }
+      catch (e) { showText('Prompt pour ' + iaName(ia), text); }
+    } catch (e) { toast(e.message, true); }
+  },
+  avisPaste(ph, ia) {
+    $('#modal-root').innerHTML = `<div class="ov" onclick="if(event.target===this)A.close()"><div class="modal"><h2>Avis de ${esc(iaName(ia))} · ${esc(PHASES.find(p => p.id === ph).nom)}</h2>
+      <div class="help" style="font-size:12.5px;color:var(--text2);margin-bottom:8px">Colle la réponse complète. Elle sera enregistrée dans <code>${esc(avisPath(S.proj, ph, ia))}</code>.</div>
+      <textarea class="inp" id="av-txt" rows="16" style="font-size:13px"></textarea>
+      <div class="foot"><button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.avisSave('${ph}','${esc(ia)}')">Enregistrer l’avis</button></div></div></div>`;
+    const cur = (S.avis[ph] || {})[ia]; if (cur) $('#av-txt').value = cur.text; $('#av-txt').focus();
+  },
+  async avisSave(ph, ia) {
+    let t = $('#av-txt').value.trim(); if (!t) return toast('Colle la réponse de ' + iaName(ia), true);
+    if (!/^#\s+Avis/i.test(t)) t = `# Avis de ${iaName(ia)} · ${PHASES.find(p => p.id === ph).nom} · ${today()}\n\n` + t;
+    const path = avisPath(S.proj, ph, ia), cur = (S.avis[ph] || {})[ia];
+    try {
+      setSave('<span class="spin"></span> Enregistrement…');
+      const remote = await readText(path);
+      const sha = await putFile(path, b64(t + '\n'), remote ? remote.sha : cur && cur.sha, 'Hub copywriting · ' + S.proj + ' : avis de ' + iaName(ia) + ' (' + ph + ')');
+      S.avis[ph][ia] = { text: t + '\n', sha, path }; S.avisOpen[ph + '/' + ia] = true;
+      setSave('✓ Enregistré sur GitHub'); A.close(); refreshAvis(); toast('Avis de ' + iaName(ia) + ' enregistré');
+    } catch (e) { setSave(''); toast(e.message, true); }
+  },
+  async avisDel(ph, ia) {
+    const a = (S.avis[ph] || {})[ia]; if (!a || !confirm('Supprimer l’avis de ' + iaName(ia) + ' ?\n(Récupérable dans l’historique GitHub.)')) return;
+    try {
+      const remote = await readText(a.path);
+      if (remote) await gh(repoPath('/contents/' + enc(a.path)), { method: 'DELETE', must: true, body: { message: 'Hub copywriting · ' + S.proj + ' : suppression de l’avis de ' + iaName(ia), sha: remote.sha, branch: cfg().branch } });
+      delete S.avis[ph][ia]; refreshAvis(); toast('Avis supprimé');
+    } catch (e) { toast(e.message, true); }
+  },
+  avisAdd(ph) {
+    const n = prompt('Nom de l’IA (ex. Perplexity, Copilot) :'); if (!n) return;
+    const ia = slugify(n); if (!ia) return;
+    if (!S.avisExtra.includes(ia)) S.avisExtra.push(ia);
+    refreshAvis();
+  },
+  avisSynth(ph) { showText('Prompt de synthèse des avis (mode analyse)', avisSynthPrompt(ph)); },
   cType(t) { const ti = $('#c-titre').value, tx = $('#c-texte').value, po = $('#c-pour').value; S.ctype = t; renderCarnet(); $('#c-titre').value = ti; $('#c-texte').value = tx; $('#c-pour').value = po; $('#c-texte').focus(); },
   cAdd() {
     const titre = $('#c-titre').value.trim(), texte = $('#c-texte').value.trim(), pour = $('#c-pour').value;
