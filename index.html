@@ -1255,7 +1255,7 @@ async function buildContext(mode = 'carnet') {
   } else parts.push('\n## Contraintes de la marque\n' + P_BRAND);
   if (mode !== 'etude') parts.push('\n## Stratégie du projet (gestion-projet.md)\n' + (gestionText(true) || '(pas encore de synthèse)').slice(0, 40000));
   parts.push('\n## Décisions du porteur de projet (réponses à vos questions)\n' + (qaText() || '(aucune réponse pour l’instant)'));
-  if (mode !== 'etude' && bilanText()) parts.push('\n## Ses choix dans le bilan de l’étude (à respecter)\n' + bilanText());
+  if (mode !== 'etude' && bilanText() && !ficheFinaleDone()) parts.push('\n## Ses choix dans le bilan de l’étude (à respecter)\n' + bilanText());
   if (mode === 'etude') return parts.join('\n');
   const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
   parts.push('\n## Contenus du projet (chemin · catégorie · statut' + (mode === 'carnet' ? ' · résumé' : '') + ')');
@@ -1874,7 +1874,9 @@ Si tu ne peux pas ouvrir l’un de ces fichiers, dis lequel et arrête-toi : ne 
     const titles = (ph === 'etude' ? GESTION.etude.filter(f => !['niche', 'format', 'prix', 'cible'].includes(f[0])).concat(GESTION.strategie) : GESTION.strategie.concat([['', 'Arbitrages entre les IA']])).map(f => `« ### ${f[1]} »`).join(', ');
     return `${head}
 CE QUE JE TE DEMANDE
-Compare les réponses : consensus, divergences (qui dit quoi) et ton arbitrage argumenté. Garde le meilleur de chacune, ne reprends aucun verbatim ou chiffre sans source. Puis rédige la version finale, prête à remplacer la fiche du projet, avec exactement ces titres : ${titles}, puis « ### Questions pour toi » (uniquement les questions encore sans réponse, fusionnées et dédoublonnées, une par ligne « - Question ? (options : … ; ma recommandation : …) »).
+Compare les réponses : consensus, divergences (qui dit quoi) et ton arbitrage argumenté. Garde le meilleur de chacune, ne reprends aucun verbatim ou chiffre sans source. Puis rédige la version finale, prête à remplacer la fiche du projet, avec exactement ces titres : ${titles}.
+- Intègre mes réponses aux questions comme des décisions prises : écris directement ce qui est décidé, sans rappeler qu’il y a eu une question.
+- Pas de rubrique « Questions pour toi » dans la fiche : les questions encore sans réponse (fusionnées, dédoublonnées) vont uniquement dans ${qPath(S.proj)}.
 - Listes (Hooks, Objections à lever, Modifications des contenus) : une ligne « - » par élément. Objections : « objection → réponse ». Modifications : « chemin → action ».
 - Arbitrages entre les IA : les consensus et les divergences tranchées, en quelques lignes.
 
@@ -1885,7 +1887,7 @@ OÙ RENDRE TA RÉPONSE
 - mets à jour ces rubriques dans ${gPath(S.proj)} (sections « ## Étude de marché » et « ## Offre et décisions », titres « ### » identiques, sans toucher au reste) ;
 - ajoute les nouvelles questions dans ${qPath(S.proj)}, au format du fichier, sans toucher aux questions existantes.
 Un commit signé « Synthèse · ${P.nom.toLowerCase()} », poussé sur main. Termine en me confirmant les fichiers poussés.
-Seulement si tu n’as vraiment aucun accès en écriture : dis-le en une phrase, puis donne-moi toute la synthèse dans la conversation, d’un seul bloc prêt à coller (je la colle dans le hub avec « ⤵ Coller la synthèse »).`;
+Seulement si tu n’as vraiment aucun accès en écriture : dis-le en une phrase, puis donne-moi toute la synthèse dans la conversation, d’un seul bloc prêt à coller (je la colle dans le hub avec « ⤵ Coller la synthèse »), en ajoutant à la fin « ### Questions pour toi » avec les questions encore sans réponse, une par ligne « - Question ? (options : … ; ma recommandation : …) ».`;
   }
   return `${head}
 CE QUE JE TE DEMANDE
@@ -1985,7 +1987,10 @@ function importQuestions(list, de, etape) {
 }
 function questionsBox() {
   const items = S.questions.items; if (!items.length) return '';
-  const open = items.filter(q => q.statut === 'a-repondre'), done = items.filter(q => q.statut !== 'a-repondre'), c = cfg();
+  const open = items.filter(q => q.statut === 'a-repondre'), c = cfg();
+  // Une fois la fiche finale écrite, les réponses y sont intégrées : on ne montre que les questions en attente.
+  const done = ficheFinaleDone() ? [] : items.filter(q => q.statut !== 'a-repondre');
+  if (!open.length && !done.length) return '';
   const small = t => `<span style="font-size:12px;color:var(--text3)">${t}</span>`;
   return `<div class="box" id="qbox" style="margin-top:16px">
     <h2>❓ Questions des IA <span class="nc" style="font-weight:500">${open.length} en attente</span><span class="sp"></span>
@@ -2138,6 +2143,7 @@ function bilanBox(ph) {
   </div>`;
 }
 // Fiche finale : réécrit « Offre et décisions » d'après le bilan tranché et les réponses aux questions.
+function ficheFinaleDone() { const ph = gPhase(S.gestion, 'strategie', false); return /fiche finale/i.test((ph && ph.intro) || ''); }
 function ficheFinaleNeeded() {
   const ph = gPhase(S.gestion, 'strategie', false);
   return bilanExists() && bilanItems().some(it => it.statut !== 'a-valider') && !/fiche finale/i.test((ph && ph.intro) || '');
@@ -2226,8 +2232,15 @@ function pilotBoxes(ph) {
   if (ph === 'etude') h += gestionBox('etude', { keys: ['niche', 'format', 'prix', 'cible'], title: 'Brief de départ (facultatif)', help: help('Laisse vide pour une analyse ouverte : chaque IA explore plusieurs cibles à partir de tes produits seuls (table rase : ni README, ni anciennes analyses).') + opt })
     + avisBox(ph)
     + gestionBox('etude', { keys: ['douleurs', 'echecs', 'desirs', 'conscience', 'arbitrages'], title: 'Synthèse de l’étude de marché', synth: true, extras: true, help: help('Remplie par la synthèse : « 🧩 Prompt de synthèse » dans la boîte des IA, puis « ⤵ Coller la synthèse ». Tu peux aussi corriger à la main.') })
-    + bilanBox(ph);
-  else if (ph === 'strategie') h += bilanBox(ph) + ficheFinaleBanner() + gestionBox('strategie', { title: 'Offre et décisions (fiche détaillée)', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude. Corrige à la main ce que tu veux.') }) + avisBox(ph);
+    + (ficheFinaleDone() && !bilanOpen() ? `<details class="box" style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">📋 Bilan de l’étude : tranché et intégré à la fiche « Offre et décisions » (ouvrir l’archive)</summary>${bilanBox(ph)}</details>` : bilanBox(ph));
+  else if (ph === 'strategie') {
+    const done = ficheFinaleDone(), c = cfg(), gh = f => `https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(f)}`;
+    // Le bilan ne s'affiche ici que s'il reste des points à trancher ; sinon tout est dans la fiche.
+    if (bilanExists() && bilanOpen()) h += bilanBox(ph);
+    h += ficheFinaleBanner() + gestionBox('strategie', { title: done ? 'Offre et décisions' : 'Offre et décisions (fiche détaillée)', synth: true, extras: true,
+      help: done ? help(`Fiche finale : tes choix du bilan et tes réponses aux questions y sont intégrés. Archives : <a href="${gh(bPath(S.proj))}" target="_blank" rel="noopener">bilan</a> · <a href="${gh(qPath(S.proj))}" target="_blank" rel="noopener">questions</a>.`)
+        : help('Remplie par la synthèse de l’étude. Corrige à la main ce que tu veux.') }) + avisBox(ph);
+  }
   else h += avisBox(ph);
   return h;
 }
