@@ -1547,16 +1547,31 @@ async function syncProductsFile(inclV) {
 }
 function downloadText(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 3000); }
 // Les IA lisent les produits directement dans le dépôt : d'abord le README du dossier produits, puis chaque fichier.
-function productsRef(inclV, ia) {
-  const items = pfItems(inclV), readme = `${S.proj}/produits/README.md`, hasReadme = S.tree.some(e => e.path === readme);
-  if (NO_REPO.includes(ia)) return `Les produits sont dans mon Google Drive, dossier « ${S.proj.toUpperCase()} » : les mêmes fichiers que dans le dépôt (README.md et un fichier HTML par produit, liste ci-dessous). Lis d’abord README.md, puis chaque fichier HTML en entier, un par un, sans en sauter. Si tu n’y as pas accès, dis-le moi en une phrase et arrête-toi : n’invente jamais le contenu d’un produit.
+// mode : 'etude' (tout lire en entier), 'appui' (stratégie, tunnel : la fiche suffit, on ouvre au besoin),
+// 'production' (produits : un produit à la fois, au moment de le retravailler), 'relecture' (versions, fichier par fichier).
+function productsRef(inclV, ia, mode = 'etude') {
+  const items = pfItems(inclV), readme = `${S.proj}/produits/README.md`, hasReadme = S.tree.some(e => e.path === readme), drive = NO_REPO.includes(ia);
+  const where = drive ? `Les produits sont dans mon Google Drive, dossier « ${S.proj.toUpperCase()} » (les mêmes fichiers que dans le dépôt).` : `Les produits sont dans le dépôt GitHub ${cfg().repo}${hasReadme ? ', décrits dans ' + readme : ''}.`;
+  const list = `Fichiers (${items.length}) :\n${items.map(x => `- ${S.proj}/${x.f.rel} · « ${x.i.nom} »`).join('\n') || '(aucun)'}`;
+  const noBlock = 'Un fichier trop long n’est pas un blocage : lis-le par parties (chapitre par chapitre) et continue. Ne cite jamais un passage que tu n’as pas lu, et n’invente jamais le contenu d’un produit.';
+  if (mode === 'appui') return `${where}
+Tu n’as PAS à relire tous les produits : l’étude de marché les a déjà analysés en entier, et la fiche du projet (« Offre et décisions », dont « Modifications des contenus ») dit ce que contient chaque produit retenu, ce qu’on garde et ce qu’on change. Ouvre un produit seulement pour vérifier un point précis ou reprendre un passage. ${noBlock}
 
-Fichiers (${items.length}) :
-${items.map(x => `- ${S.proj}/${x.f.rel} · « ${x.i.nom} »`).join('\n') || '(aucun)'}`;
+${list}`;
+  if (mode === 'production') return `${where}
+Ne lis pas tout d’avance. Travaille un produit à la fois, dans l’ordre de « Modifications des contenus » : ouvre-le, lis-le, écris ta version, puis passe au suivant. Les produits hors du lancement ne sont pas à ouvrir. ${noBlock}
+
+${list}`;
+  if (mode === 'relecture') return `${where}
+Compare les versions fichier par fichier : ouvre un produit et ses versions, juge, note, puis passe au suivant. Pas besoin de tout charger d’avance. ${noBlock}
+
+${list}`;
+  if (drive) return `${where} Lis d’abord README.md, puis chaque fichier HTML en entier, un par un, sans en sauter. Si tu n’y as pas accès, dis-le moi en une phrase et arrête-toi : n’invente jamais le contenu d’un produit.
+
+${list}`;
   return `Dans le dépôt GitHub ${cfg().repo}, lis d’abord ${hasReadme ? readme : 'la liste ci-dessous'}, puis CHAQUE fichier listé, en entier, un par un. N’en saute aucun. Si tu ne peux pas ouvrir un fichier, dis lequel et arrête-toi avant de conclure : n’invente jamais le contenu d’un produit.
 
-Fichiers (${items.length}) :
-${items.map(x => `- ${S.proj}/${x.f.rel} · « ${x.i.nom} »`).join('\n') || '(aucun)'}`;
+${list}`;
 }
 
 // ---- briques communes des prompts ----
@@ -1699,12 +1714,12 @@ OÙ RENDRE TA RÉPONSE
 ${pWhere(ia, ph)}`;
   }
   if (ph === 'strategie') {
-    const digest = productsRef(false, ia);
+    const digest = productsRef(false, ia, 'appui');
     return `${pHead(ia, ph)}
 
 ${P_ROLE}
 
-La synthèse de l’étude de marché et mes réponses aux questions sont dans le contexte ci-dessous. Ton rôle : verrouiller l’offre et le tunnel avant la production, à partir de mes produits existants.
+${ficheFinaleDone() ? 'Mon offre finale est décidée : elle est dans la fiche du projet (voir le contexte ci-dessous). Ton rôle : la contre-expertiser avant la production. Repère les points faibles, les incohérences et les risques, et propose des améliorations concrètes. Mes décisions tiennent : ne les remets en cause que pour une raison forte, que tu expliques.' : 'La synthèse de l’étude de marché et mes réponses aux questions sont dans le contexte ci-dessous. Ton rôle : verrouiller l’offre et le tunnel avant la production, à partir de mes produits existants.'}
 
 <mes_produits>
 ${digest}
@@ -1733,7 +1748,7 @@ OÙ RENDRE TA RÉPONSE
 ${pWhere(ia, ph)}`;
   }
   if (ph === 'produits') {
-    const digest = productsRef(false, ia);
+    const digest = productsRef(false, ia, 'production');
     return `${pHead(ia, ph)}
 
 Agis en tant que copywriter direct response senior et concepteur de produits digitaux. On est à l’étape PRODUITS : l’offre est verrouillée (contexte ci-dessous). Produis TA version des produits.
@@ -1762,7 +1777,7 @@ OÙ RENDRE TON TRAVAIL
 ${pWhere(ia, ph, true)}`;
   }
   if (ph === 'tunnel') {
-    const digest = productsRef(false, ia);
+    const digest = productsRef(false, ia, 'appui');
     const T = `${S.proj}/marketing/tunnels/`;
     return `${pHead(ia, ph)}
 
@@ -1799,7 +1814,7 @@ OÙ RENDRE TON TRAVAIL
 ${pWhere(ia, ph, true)}`;
   }
   if (ph === 'relecture') {
-    const digest = productsRef(true, ia);
+    const digest = productsRef(true, ia, 'relecture');
     return `${pHead(ia, ph, 'analyse')}
 
 Agis en tant que directeur de la conversion en direct response. Toutes les IA ont produit leurs versions des produits et du tunnel (fichiers suffixés par leur nom, ci-dessous). Relis-les comme si ton argent était en jeu.
