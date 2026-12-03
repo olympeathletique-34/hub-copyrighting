@@ -139,6 +139,21 @@ main{flex:1;min-height:0;overflow:auto}
 .tour{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column}
 .tour .tb{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
 .tour iframe{flex:1;border:0;background:#fff;width:100%}
+.vpanes{flex:1;display:flex;min-height:0}
+.vpane{flex:1;display:flex;flex-direction:column;min-width:0;border-left:1px solid var(--border)}
+.vpane:first-child{border-left:0}
+.vpane .vh{display:flex;gap:6px;align-items:center;padding:8px 12px;background:var(--surface2);flex-wrap:wrap;border-bottom:1px solid var(--border)}
+.vpane .vbody{flex:1;display:flex;min-height:0}
+.vpane iframe{flex:1;border:0;background:#fff;width:100%}
+.vpane pre{flex:1;overflow:auto;margin:0;padding:16px 18px;white-space:pre-wrap;background:var(--surface);font:13.5px/1.55 ui-sans-serif,system-ui,sans-serif}
+.vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.vcard{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;cursor:pointer;box-shadow:var(--shadow)}
+.vcard:hover{border-color:var(--accent)}
+.vcard .vt{font-weight:600;margin-bottom:8px;display:flex;gap:8px;align-items:flex-start}
+.vcard .vias{display:flex;gap:5px;flex-wrap:wrap}
+.vcard .off{opacity:.38}
+.vok{color:var(--green,#15803d);font-weight:600;font-size:12.5px;margin-top:8px}
+.vwait{color:var(--orange);font-weight:600;font-size:12.5px;margin-top:8px}
 
 /* Accueil */
 .hgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:16px}
@@ -259,6 +274,7 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--su
     <button data-v="home">Accueil</button>
     <button data-v="pilot" class="pj">Pilotage</button>
     <button data-v="board" class="pj">Contenus</button>
+    <button data-v="versions" class="pj" title="Les versions écrites par chaque IA : compare et retiens la meilleure">Versions</button>
     <button data-v="carnet" class="pj">Carnet</button>
     <button data-v="notes" class="pj" title="Notes posées sur les pages et produits">Notes des pages</button>
   </div>
@@ -572,6 +588,7 @@ function render() {
   if (S.view === 'notes') return renderAllNotes();
   if (S.view === 'carnet') return renderCarnet();
   if (S.view === 'pilot') return renderPilot();
+  if (S.view === 'versions') return renderVersions();
   renderBoard();
 }
 
@@ -608,14 +625,16 @@ const byOrder = (a, b) => (a.i.ordre - b.i.ordre) || a.i.nom.localeCompare(b.i.n
 
 function renderBoard() {
   const items = S.files.map(f => ({ f, i: info(f) }));
-  const tunnel = items.filter(x => x.i.categorie === 'tunnel').sort(byOrder);
-  const prods = items.filter(x => x.i.categorie === 'produit').sort(byOrder);
+  const hideV = x => isVersion(x) && x.i.statut !== 'valide'; // les versions d'IA non retenues vivent dans l'onglet Versions
+  const tunnel = items.filter(x => x.i.categorie === 'tunnel' && !hideV(x)).sort(byOrder);
+  const prods = items.filter(x => x.i.categorie === 'produit' && !hideV(x)).sort(byOrder);
+  const vPend = versionGroups().filter(g => !g.kept).length;
   const inbox = items.filter(x => !['tunnel','produit','archive'].includes(x.i.categorie)).sort((a, b) => a.f.rel.localeCompare(b.f.rel));
   const arch = items.filter(x => x.i.categorie === 'archive');
   // Produits regroupés par type
   const groups = {}; prods.forEach(x => { const k = x.i.type || 'sans type'; (groups[k] = groups[k] || []).push(x); });
   const gkeys = Object.keys(groups).sort((a, b) => a === 'sans type' ? 1 : b === 'sans type' ? -1 : a.localeCompare(b, 'fr'));
-  $('#main').innerHTML = `<div class="wrap"><div class="board">
+  $('#main').innerHTML = `<div class="wrap">${vPend ? `<div class="legacy" style="margin:0 0 14px">🆚 ${vPend} contenu(s) ont des versions d’IA à départager. Elles ne sont pas listées ici tant que tu n’en as pas retenu une.<span class="sp"></span><button class="btn sm pri" onclick="A.view('versions')">Comparer les versions</button></div>` : ''}<div class="board">
     <section class="col" data-drop="tunnel">
       <div class="col-h"><h2>Tunnel</h2><span class="n">${tunnel.length}</span><span class="sp"></span>${tunnel.some(x => x.f.kind === 'html') ? '<button class="btn sm" onclick="A.tour()">▶ Parcourir</button>' : ''}</div>
       ${tunnel.length ? tunnel.map((x, k) => cardHtml(x.f, x.i, { step: k + 1, order: true })).join('') : '<div class="empty">Aucune page de tunnel.<br>Glisse un fichier ici ou affecte-en depuis « À affecter ».</div>'}
@@ -631,6 +650,86 @@ function renderBoard() {
     </section>
   </div></div>`;
   bindColumnDrops();
+}
+
+/* ------------------- versions des IA : comparer et retenir ------------------- */
+// Un groupe = une page du tunnel (par étape) ou un produit (par nom d'origine), avec l'original et la version de chaque IA.
+function vKind(f, i) {
+  if (i.categorie === 'tunnel' || i.categorie === 'produit') return i.categorie;
+  const h = S.hub.fichiers[f.rel] || {};
+  return h.archive_de || (f.rel.startsWith(DIRS.tunnel) ? 'tunnel' : f.rel.startsWith(DIRS.produit) ? 'produit' : '');
+}
+const vBase = (f, i) => slugify((S.metas[f.sha] && S.metas[f.sha].hub.base) || f.name.replace(IA_SUFFIX, '$2').replace(/\.[^.]+$/, ''));
+const vIa = x => isVersion(x) ? slugify(x.i.auteur || (IA_SUFFIX.exec(x.f.name) || [, ''])[1]) : 'original';
+const vLabel = ia => ia === 'original' ? 'Original' : iaName(ia);
+function versionGroups() {
+  const map = {};
+  S.files.forEach(f => {
+    const i = info(f), kind = vKind(f, i); if (!kind) return;
+    const et = kind === 'tunnel' ? (i.etape || guessEtape(f.name) || vBase(f, i)) : '';
+    const key = kind === 'tunnel' ? 't:' + et : 'p:' + vBase(f, i);
+    const g = map[key] = map[key] || { key, kind, etape: et, items: [] };
+    g.items.push({ f, i, ia: vIa({ f, i }), archived: i.categorie === 'archive' });
+  });
+  return Object.values(map).filter(g => g.items.some(x => x.ia !== 'original')).map(g => {
+    const order = ['original', ...AVIS_IAS.map(a => a[0])];
+    g.items.sort((a, b) => (order.indexOf(a.ia) + 1 || 99) - (order.indexOf(b.ia) + 1 || 99) || a.f.name.localeCompare(b.f.name));
+    const orig = g.items.find(x => x.ia === 'original');
+    g.label = g.kind === 'tunnel' ? etapeLabel(g.etape) : (orig ? orig.i.nom : g.items[0].i.nom.replace(/\s*[—–(-]\s*(claude|chatgpt|gemini|mistral)\)?\s*$/i, ''));
+    g.kept = g.items.find(x => x.ia !== 'original' && !x.archived && x.i.statut === 'valide') || null;
+    g.missing = AVIS_IAS.filter(a => !g.items.some(x => x.ia === a[0])).map(a => a[1]);
+    return g;
+  }).sort((a, b) => a.kind === b.kind
+    ? (a.kind === 'tunnel' ? (ETAPES.findIndex(e => e[0] === a.etape) + 1 || 99) - (ETAPES.findIndex(e => e[0] === b.etape) + 1 || 99) : a.label.localeCompare(b.label, 'fr'))
+    : a.kind === 'tunnel' ? -1 : 1);
+}
+function versionsSummary(kind) {
+  const gs = versionGroups().filter(g => !kind || g.kind === kind);
+  return { total: gs.length, kept: gs.filter(g => g.kept).length };
+}
+function versionsBox(ph) {
+  const kind = ph === 'tunnel' ? 'tunnel' : 'produit', v = versionsSummary(kind);
+  return `<div class="box" style="margin-top:16px"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h3 style="margin:0">🆚 Versions des IA</h3><span class="sp"></span><button class="btn sm pri" onclick="A.view('versions')">Comparer et choisir</button></div>
+    <p class="help" style="margin:8px 0 0">${v.total ? `${v.kept} ${kind === 'tunnel' ? 'page(s)' : 'produit(s)'} sur ${v.total} départagé(s). Ouvre chaque groupe, compare les versions côte à côte, retiens la meilleure : les autres passent dans les archives (rien n’est supprimé), et tu peux ensuite la modifier dans le hub.` : 'Aucune version d’IA pour l’instant. Lance les prompts ci-dessous : chaque IA écrit ses propres fichiers, suffixés par son nom, dans le bon dossier du dépôt. Synchronise ensuite pour les voir ici.'}</p></div>`;
+}
+function renderVersions() {
+  const gs = versionGroups();
+  const card = g => `<div class="vcard" data-k="${esc(g.key)}" onclick="A.vOpen(this.dataset.k)">
+    <div class="vt"><span>${g.kind === 'tunnel' ? '🧭' : '📦'}</span><span style="flex:1">${esc(g.label)}</span></div>
+    <div class="vias">${g.items.map(x => `<span class="chip${x.archived ? ' off' : ''}" title="${esc(x.f.rel)}">${x.ia === 'original' ? '📄' : iaIcon(x.ia)} ${esc(vLabel(x.ia))}</span>`).join('')}${g.missing.map(n => `<span class="chip off" title="Pas encore de version de ${esc(n)}">${esc(n)} …</span>`).join('')}</div>
+    ${g.kept ? `<div class="vok">✅ Retenue : ${esc(vLabel(g.kept.ia))}</div>` : `<div class="vwait">À départager (${g.items.length} versions)</div>`}</div>`;
+  const sec = (kind, title) => { const l = gs.filter(g => g.kind === kind); return l.length ? `<h2 style="margin:22px 0 10px">${title}</h2><div class="vgrid">${l.map(card).join('')}</div>` : ''; };
+  $('#main').innerHTML = `<div class="wrap" style="max-width:1200px">
+    <div class="box"><h2 style="margin:0 0 6px">Versions des IA</h2>
+    <p class="help" style="margin:0">Aux étapes Produits et Tunnel, chaque IA écrit sa propre version dans le dépôt (fichiers suffixés par son nom). Ouvre un contenu pour comparer les versions côte à côte, puis <b>✅ Retenir</b> la meilleure : elle devient la version de référence (statut « Validé ») et les autres, original compris, passent dans les archives. Rien n’est supprimé : tu peux changer d’avis à tout moment. Ensuite, <b>✏️ Modifier</b> l’ouvre dans l’éditeur.</p></div>
+    ${gs.length ? sec('tunnel', 'Tunnel') + sec('produit', 'Produits') : `<div class="empty" style="margin-top:20px">Aucune version d’IA pour l’instant.<br>Dans Pilotage, aux étapes Produits et Tunnel, lance les prompts : chaque IA écrit ses fichiers dans le dépôt, puis ↻ Synchronise.</div>`}
+  </div>`;
+}
+async function vPaneBody(el, x) {
+  el.innerHTML = '<div class="pv-msg" style="flex:1"><span class="spin"></span></div>';
+  try {
+    if (x.f.kind === 'html') { const html = await readBlobText(x.f.sha); const fr = document.createElement('iframe'); fr.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms allow-modals'); fr.srcdoc = previewDoc(html); el.innerHTML = ''; el.appendChild(fr); }
+    else if (x.f.kind === 'text') { const t = await readBlobText(x.f.sha); el.innerHTML = '<pre></pre>'; el.firstChild.textContent = t; }
+    else el.innerHTML = `<div class="pv-msg" style="flex:1">Aperçu non disponible ici : utilise ✏️ Ouvrir.</div>`;
+  } catch (e) { el.innerHTML = `<div class="pv-msg" style="flex:1">${esc(e.message)}</div>`; }
+}
+function vRenderOverlay() {
+  const st = S.vcmp, g = versionGroups().find(x => x.key === st.key);
+  let ov = document.querySelector('.tour.vcmp');
+  if (!g) { if (ov) ov.remove(); return; }
+  if (!ov) { ov = document.createElement('div'); ov.className = 'tour vcmp'; document.body.appendChild(ov); }
+  st.panes = st.panes.map(k => Math.min(k, g.items.length - 1));
+  const pane = (k, p) => { const x = g.items[k], kept = g.kept === x;
+    return `<div class="vpane"><div class="vh">
+      <select class="inp" style="width:auto" onchange="A.vPick(${p}, +this.value)">${g.items.map((y, j) => `<option value="${j}" ${j === k ? 'selected' : ''}>${esc(vLabel(y.ia))}${y.archived ? ' (archivée)' : ''}${g.kept === y ? ' ✅' : ''}</option>`).join('')}</select>
+      <span style="font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:60px" title="${esc(x.f.rel)}">${esc(x.f.rel)}</span>
+      ${kept ? '<span class="chip" style="background:var(--green-soft,#dcfce7);color:var(--green,#15803d)">✅ Retenue</span>' : `<button class="btn sm pri" onclick="A.vKeep(${k})">✅ Retenir</button>`}
+      <button class="btn sm" onclick="A.vEdit(${k})">✏️ ${x.f.kind === 'html' ? 'Modifier' : 'Ouvrir'}</button></div>
+      <div class="vbody" data-p="${p}"></div></div>`; };
+  ov.innerHTML = `<div class="tb"><b>${g.kind === 'tunnel' ? '🧭' : '📦'} ${esc(g.label)}</b><span style="color:var(--text2)">${g.items.length} versions${g.missing.length ? ' · en attente : ' + esc(g.missing.join(', ')) : ''}</span><span class="sp"></span>
+    <button class="btn" onclick="A.vSplit()">${st.panes.length > 1 ? '▭ Une seule' : '◫ Côte à côte'}</button><button class="btn ghost" onclick="A.vClose()">✕ Fermer</button></div>
+    <div class="vpanes">${st.panes.map(pane).join('')}</div>`;
+  st.panes.forEach((k, p) => vPaneBody(ov.querySelector(`.vbody[data-p="${p}"]`), g.items[k]));
 }
 
 function renderAllNotes() {
@@ -1489,6 +1588,7 @@ function avisIas(ph) {
 // ---- matière première : le texte des produits et pages du dépôt ----
 const IA_SUFFIX = /-(claude|chatgpt|gemini|mistral|perplexity|copilot)(\.[a-z0-9]+)$/i;
 const isVersion = x => !!x.i.auteur || IA_SUFFIX.test(x.f.name);
+const isDraftVersion = x => isVersion(x) && x.i.statut !== 'valide'; // une version retenue (Validé) devient le contenu de référence
 function htmlToText(html) {
   const d = new DOMParser().parseFromString(html, 'text/html');
   d.querySelectorAll('script,style,noscript,svg,template').forEach(e => e.remove());
@@ -1498,7 +1598,7 @@ function htmlToText(html) {
   return (d.body ? d.body.textContent : '').replace(/[ \t ]+/g, ' ').replace(/^ +| +$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 async function productsDigest(includeVersions, onlyProducts) {
-  let items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (includeVersions || !isVersion(x))).sort(byOrder);
+  let items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (includeVersions || !isDraftVersion(x))).sort(byOrder);
   if (onlyProducts && items.some(x => x.i.categorie === 'produit')) items = items.filter(x => x.i.categorie === 'produit');
   const LIMIT = 110000; let total = 0; const parts = []; S.digest = S.digest || {};
   for (const x of items) {
@@ -1521,7 +1621,7 @@ const USES_FILE = { etude: false, strategie: false, produits: false, tunnel: fal
 const pfName = (inclV) => `${inclV ? 'versions' : 'produits'}-${S.proj}.md`;
 const pfPath = (inclV) => `${S.proj}/${inclV ? 'versions' : 'produits'}-en-texte.md`;
 function pfItems(inclV) {
-  let items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (inclV || !isVersion(x))).sort(byOrder);
+  let items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive' && (inclV || !isDraftVersion(x))).sort(byOrder);
   if (!inclV && items.some(x => x.i.categorie === 'produit')) items = items.filter(x => x.i.categorie === 'produit');
   else if (inclV) items = items.filter(x => x.i.categorie === 'produit' || x.i.categorie === 'tunnel');
   return items;
@@ -1653,7 +1753,7 @@ async function avisPromptLvl(ph, ia, lvl) {
 Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis ${sections}`;
   if (ph === 'etude') {
     const digest = productsRef(false, ia);
-    const pages = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' && !isVersion(x)).map(x => '- ' + S.proj + '/' + x.f.rel).join('\n');
+    const pages = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' && !isDraftVersion(x)).map(x => '- ' + S.proj + '/' + x.f.rel).join('\n');
     return `${pHead(ia, ph)}
 
 TABLE RASE. Cette étude doit être neuve et ouverte.
@@ -1779,9 +1879,9 @@ ${ctx}
 </contexte_du_projet>
 
 CE QUE JE TE DEMANDE
-1. Pour chaque produit à modifier selon « Modifications des contenus » : écris la nouvelle version complète dans un nouveau fichier ${S.proj}/produits/<nom-d-origine>-${ia}.html. Ne modifie jamais le fichier d’origine.
-2. Crée les livrables et les 2 bonus prévus par l’offre qui n’existent pas encore : ${S.proj}/produits/<nom>-${ia}.html (et le lead magnet s’il est prévu : ${S.proj}/produits/lead-magnet-${ia}.html).
-3. Chaque fichier HTML est autonome (CSS inclus, lisible sur mobile) et commence dans le <head> par : ${P_META(ia, 'produit')}
+1. Pour chaque produit à modifier selon « Modifications des contenus » : écris la nouvelle version complète dans un nouveau fichier ${S.proj}/produits/<nom-d-origine>-${ia}.html (même nom que l’original, suivi de -${ia}). Ne modifie jamais le fichier d’origine.
+2. Crée les livrables, bonus et lead magnet prévus par l’offre qui n’existent pas encore. Nom du fichier : le titre prévu dans la fiche, en minuscules, sans accents ni ponctuation, mots séparés par des tirets, suivi de -${ia} (exemple : « 12 situations, mot pour mot » → ${S.proj}/produits/12-situations-mot-pour-mot-${ia}.html). Toutes les IA suivent cette règle : le hub range ainsi les versions d’un même produit côte à côte.
+3. Chaque fichier HTML est autonome (CSS inclus, lisible sur mobile) et commence dans le <head> par : ${P_META(ia, 'produit')} <meta name="hub:base" content="<nom du fichier sans -${ia} ni extension>">
 4. Le contenu tient la promesse de l’offre, concrètement : exercices, exemples, scripts, étapes. Aucun remplissage.
 5. Compte rendu : « ### Fichiers créés » (chemin — ce que c’est — ce qui change par rapport à l’original), « ### Choix et partis pris », puis les questions.
 ${P_QUESTIONS}
@@ -1817,6 +1917,8 @@ FICHIERS À CRÉER (suffixe -${ia}, jamais d’écrasement d’un fichier exista
 - ${T}upsell-${ia}.html, et ${T}downsell-${ia}.html si prévu.
 - ${T}high-ticket-${ia}.html : seulement si l’architecture prévoit une offre high ticket (page de candidature ou d’appel).
 - ${T}merci-${ia}.html : remerciement et prochaine étape (accès, upsell différé, partage).
+- Toute autre page prévue par l’architecture du tunnel de la fiche (par exemple une page de résultat de quiz avec une petite offre) : ${T}<nom-de-l-etape>-${ia}.html, avec un nom court et explicite.
+Garde exactement ces noms de fichiers : le hub range les versions de chaque page côte à côte, IA par IA, pour que je choisisse.
 Chaque page HTML : autonome (CSS inclus), pensée mobile d’abord, un seul objectif et un seul appel à l’action, et dans le <head> : ${P_META(ia, 'tunnel')}
 Appuie chaque page sur les verbatims, l’ennemi commun, le mécanisme unique, les objections et le mantra de la stratégie.
 
@@ -2299,6 +2401,7 @@ function pilotBoxes(ph) {
       help: done ? help(`Fiche finale : tes choix du bilan et tes réponses aux questions y sont intégrés. Archives : <a href="${gh(bPath(S.proj))}" target="_blank" rel="noopener">bilan</a> · <a href="${gh(qPath(S.proj))}" target="_blank" rel="noopener">questions</a>.`)
         : help('Remplie par la synthèse de l’étude. Corrige à la main ce que tu veux.') }) + avisBox(ph);
   }
+  else if (ph === 'produits' || ph === 'tunnel') h += versionsBox(ph) + avisBox(ph);
   else h += avisBox(ph);
   return h;
 }
@@ -2542,6 +2645,7 @@ Toute page HTML créée par une IA commence par ces balises (contenu en françai
 <meta name="hub:pour-qui" content="La personne visée et sa situation.">
 <meta name="hub:promesse" content="Le résultat promis, sans promesse non prouvée.">
 <meta name="hub:auteur" content="claude">       <!-- ton nom, en minuscules : claude, chatgpt, gemini, mistral… -->
+<meta name="hub:base" content="le-calme-dense">  <!-- ta version d'un produit : nom du fichier d'origine, sans suffixe ni extension -->
 \`\`\`
 
 Le hub lit ces balises comme valeurs par défaut. Dès que le porteur de projet modifie un champ dans le hub, sa valeur (dans hub.json) l'emporte.
@@ -2574,7 +2678,7 @@ Le projet avance en 7 étapes : Étude de marché → Offre et décisions → Pr
 - **Mode indépendant** (par défaut) : travaille seul. Ne lis ni le dossier \`<projet>/avis/\`, ni les fichiers des autres IA (suffixes -claude, -chatgpt, -gemini, -mistral…), ni propositions.md, journal.md ou l'historique GitHub.
 - **Mode analyse** (relecture, synthèse) : seulement quand le prompt le dit ; tu peux alors tout lire.
 - **Ta réponse ou ton compte rendu** : \`<projet>/avis/<etape>/<ton-nom>.md\` (etude, strategie, produits, tunnel, relecture, lancement, optimisation). Première ligne : « # Avis de [ton nom] · [Étape] · AAAA-MM-JJ ». Dernière section : « ### Questions pour toi », une question par ligne « - Question ? (options : … ; ma recommandation : …) ». Le hub les importe pour que le porteur de projet y réponde.
-- **Tes fichiers** (produits, pages, pubs, emails) : toujours de nouveaux fichiers suffixés par ton nom (\`produits/<nom>-<ton-nom>.html\`, \`marketing/tunnels/vente-<ton-nom>.html\`, \`marketing/tunnels/pubs-<ton-nom>.md\`…), jamais d'écrasement d'un original, avec les balises \`hub:\` (dont \`hub:auteur\`).
+- **Tes fichiers** (produits, pages, pubs, emails) : toujours de nouveaux fichiers suffixés par ton nom (\`produits/<nom>-<ton-nom>.html\`, \`marketing/tunnels/vente-<ton-nom>.html\`, \`marketing/tunnels/pubs-<ton-nom>.md\`…), jamais d'écrasement d'un original, avec les balises \`hub:\` (dont \`hub:auteur\`). Même nom de base pour toutes les IA (nom d'origine, ou titre du produit en minuscules, sans accents, mots séparés par des tirets) : le hub regroupe ainsi les versions dans l'onglet « Versions », où le porteur de projet les compare et retient la meilleure ; les autres passent en archive.
 - **Produits** : lis d'abord \`<projet>/produits/README.md\`, puis chaque produit listé, en entier, un par un, dans le dépôt.\n- **TABLE RASE** : quand le prompt du hub le dit (étude de marché), il remplace tes instructions de projet : n'ouvre que les produits indiqués, ni README.md, ni decisions.md, ni anciennes analyses, et ne présuppose aucune cible.\n- À partir de l'étape 2, la stratégie de référence est celle que donne le prompt du hub (issue de la nouvelle étude), pas le README ni d'anciennes analyses.
 
 ## Fichier de gestion de projet : \`<projet>/gestion-projet.md\`
@@ -2885,6 +2989,39 @@ const A = {
   back() { if (!confirmLeave()) return; S.cur = null; S.dirty = false; S.curText = null; render(); },
   quickCat(el, cat) { setCategory(fileByRel(relOf(el)), cat); },
   toggleArch() { S.showArch = !S.showArch; render(); },
+  view(v) { if (!confirmLeave()) return; S.view = v; S.cur = null; S.dirty = false; render(); $('#main').scrollTop = 0; },
+  vOpen(key) {
+    const g = versionGroups().find(x => x.key === key); if (!g) return;
+    const first = g.items.findIndex(x => x === g.kept), ias = g.items.map((x, j) => x.ia !== 'original' ? j : -1).filter(j => j >= 0);
+    S.vcmp = { key, panes: g.items.length > 1 && innerWidth > 900 ? [first >= 0 ? first : 0, ias.find(j => j !== first) ?? Math.min(1, g.items.length - 1)] : [first >= 0 ? first : 0] };
+    vRenderOverlay();
+  },
+  vPick(p, k) { S.vcmp.panes[p] = k; vRenderOverlay(); },
+  vSplit() { const st = S.vcmp, g = versionGroups().find(x => x.key === st.key); st.panes = st.panes.length > 1 ? [st.panes[0]] : [st.panes[0], (st.panes[0] + 1) % g.items.length]; vRenderOverlay(); },
+  vClose() { const ov = document.querySelector('.tour.vcmp'); if (ov) ov.remove(); S.vcmp = null; render(); },
+  vKeep(k) {
+    const g = versionGroups().find(x => x.key === S.vcmp.key), pick = g && g.items[k]; if (!pick) return;
+    const others = g.items.filter(x => x !== pick && !x.archived);
+    if (!confirm(`Retenir la version ${vLabel(pick.ia)} pour « ${g.label} » ?\n\n${others.length ? 'Passent dans les archives : ' + others.map(x => vLabel(x.ia)).join(', ') + '.\n' : ''}Rien n’est supprimé : tu pourras changer d’avis.`)) return;
+    const ref = g.items.find(x => x.ia === 'original' && x.i.ordre < 1e6) || g.kept;
+    change(d => {
+      g.items.forEach(x => {
+        const e = entry(d, x.f.rel);
+        if (x === pick) {
+          e.categorie = g.kind; e.statut = 'valide'; delete e.archive_de;
+          if (g.kind === 'tunnel' && !x.i.etape) e.etape = g.etape;
+          if (ref && ref.i.ordre < 1e6) e.ordre = ref.i.ordre;
+        } else if (!x.archived) { e.archive_de = g.kind; e.categorie = 'archive'; if (x.i.statut === 'valide') e.statut = 'brouillon'; }
+      });
+    });
+    toast(`✓ Version ${vLabel(pick.ia)} retenue. ✏️ Modifier pour la retravailler.`);
+    vRenderOverlay();
+  },
+  vEdit(k) {
+    const g = versionGroups().find(x => x.key === S.vcmp.key), x = g && g.items[k]; if (!x) return;
+    const ov = document.querySelector('.tour.vcmp'); if (ov) ov.remove(); S.vcmp = null;
+    S.view = 'versions'; S.cur = x.f; S.curText = null; S.dirty = false; S.mode = x.f.kind === 'html' ? 'edit' : 'apercu'; render(); $('#main').scrollTop = 0;
+  },
   move(el, dir) {
     const f = fileByRel(relOf(el)), cat = info(f).categorie;
     const list = S.files.map(x => ({ f: x, i: info(x) })).filter(x => x.i.categorie === cat).sort(byOrder);
@@ -2976,7 +3113,7 @@ const A = {
   upload(dest) { const inp = $('#file-input'); inp.dataset.dest = dest || 'inbox'; inp.value = ''; inp.click(); },
   close() { $('#modal-root').innerHTML = ''; },
   tour() {
-    const list = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' && x.f.kind === 'html').sort(byOrder);
+    const list = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie === 'tunnel' && x.f.kind === 'html' && !isDraftVersion(x)).sort(byOrder);
     let k = 0;
     const ov = document.createElement('div'); ov.className = 'tour';
     const show = async () => {

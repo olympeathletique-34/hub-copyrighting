@@ -15,6 +15,9 @@ Outil de gestion des contenus de copywriting : https://hub-copyrighting.vercel.a
 - **Réponses de Claude aux notes** : le hub repère les notes nouvelles ou modifiées (empreinte du contenu) et les envoie à Claude, avec le contexte du projet (objectif, étape, gestion-projet.md, decisions.md, identité, contenus). Claude répond sous chaque note dans `carnet.md` (pertinence, prise en compte, où l'appliquer, prompt à exécuter) et écrit un prompt d'exécution global dans `<projet>/prompt-execution.md`. Deux modes (⚙︎ Réglages) : **via ta conversation Claude, gratuit, par défaut** (« ① Copier la demande pour Claude » ouvre claude.ai, puis « ② Coller la réponse de Claude ») ou **automatique via Vercel AI Gateway, payant**.
 - Thème clair par défaut, sombre en option.
 
+## Versions des IA
+Aux étapes Produits et Tunnel, chaque IA écrit sa propre version dans le dépôt (`produits/<nom>-<ia>.html`, `marketing/tunnels/<étape>-<ia>.html`). L'onglet **Versions** regroupe, pour chaque produit et chaque page du tunnel, l'original et la version de chaque IA. On les compare côte à côte, on **retient** la meilleure (statut « Validé ») : les autres passent en archive, rien n'est supprimé, et on peut changer d'avis. La version retenue devient le contenu de référence (onglet Contenus, prompts suivants) et se modifie dans l'éditeur du hub.
+
 ## Où sont les infos
 `<projet>/hub.json` : la clé `projet` (étape en cours, objectif, échéance, tâches) et une entrée par fichier (clé = chemin depuis le dossier projet). Les IA fournissent les infos de base d'une page HTML avec des balises `<meta name="hub:…">` : voir `00-hub/FICHES-HUB.md` dans hub-projets (installable depuis ⚙︎ Réglages). Les anciens `produits.json` et `tunnel.json` sont repris comme valeurs par défaut.
 
