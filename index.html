@@ -1587,9 +1587,35 @@ Seulement si tu n’as vraiment aucun accès en écriture au dépôt : dis-le en
 }
 const P_META = (ia, cat) => `<meta name="hub:categorie" content="${cat}"> ${cat === 'tunnel' ? '<meta name="hub:etape" content="pub|capture|vente|order-bump|upsell|downsell|high-ticket|merci"> ' : '<meta name="hub:type" content="ebook|formation|guide|quiz|outil|audio|bonus…"> '}<meta name="hub:auteur" content="${ia}"> <meta name="hub:resume" content="…"> <meta name="hub:pour-qui" content="…"> <meta name="hub:promesse" content="…">`;
 
+// Contexte des étapes 2 et suivantes : les IA qui ont le dépôt lisent les fichiers (rien n'est coupé) ;
+// Gemini, sans dépôt, reçoit la fiche en entier dans le prompt.
+async function phaseContext(ia) {
+  const pj = projetOf(S.hub), pre = S.proj + '/', has = f => S.tree.some(e => e.path === f), fin = ficheFinaleDone();
+  const parts = [`Objectif : ${pj.objectif || '(non renseigné)'}`, `Étape en cours : ${PHASES[phaseIdx(pj.etape)].nom} (${phaseIdx(pj.etape) + 1}/${PHASES.length})${pj.echeance ? ' · échéance ' + pj.echeance : ''}`];
+  if (!pj.contexteHerite) parts.push('\nContraintes de la marque :\n' + P_BRAND);
+  const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
+  const list = items.map(x => `- ${pre}${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'tunnel, ' + etapeLabel(x.i.etape || '—') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'à affecter'} · ${statutLabel(x.i.statut)}${x.i.nom ? ' · « ' + x.i.nom + ' »' : ''}`).join('\n');
+  if (NO_REPO.includes(ia)) {
+    parts.push('\n## Fiche du projet (décisions à respecter)\n' + (gestionText(true) || '(pas encore de fiche)'));
+    if (!fin) {
+      parts.push('\n## Réponses du porteur de projet (ce sont des décisions)\n' + (qaText() || '(aucune)'));
+      if (bilanText()) parts.push('\n## Ses choix dans le bilan (à respecter)\n' + bilanText());
+    }
+    parts.push('\n## Contenus du projet\n' + list);
+    return parts.join('\n');
+  }
+  const read = [`- ${gPath(S.proj)} : la fiche du projet. « ## Offre et décisions »${fin ? ' est la fiche FINALE : elle intègre tous mes choix, c’est elle qui fait foi' : ' : la stratégie'} ; « ## Étude de marché » : la cible, ses douleurs et ses désirs.`];
+  if (has(qPath(S.proj))) read.push(`- ${qPath(S.proj)} : ${fin ? 'les questions encore « À répondre » (les autres sont déjà intégrées à la fiche)' : 'mes réponses aux questions : ce sont des décisions'}.`);
+  if (!fin && has(bPath(S.proj))) read.push(`- ${bPath(S.proj)} : mes choix sur chaque recommandation (Validé, Plus tard, Refusé, et mes réponses, qui priment).`);
+  if (pj.contexteHerite) ['00-hub/identite.md', pre + 'README.md', pre + 'decisions.md'].filter(has).forEach(f => read.push(`- ${f}`));
+  if (has(pre + 'produits/README.md')) read.push(`- ${pre}produits/README.md : la liste des produits.`);
+  parts.push(`\nÀ LIRE DANS LE DÉPÔT GITHUB ${cfg().repo} (branche main), EN ENTIER, AVANT DE COMMENCER :\n${read.join('\n')}\nSi tu ne peux pas ouvrir l’un de ces fichiers, dis lequel et arrête-toi : ne travaille pas à partir d’un contexte incomplet.`);
+  parts.push('\nContenus du projet (chemin · catégorie · statut) :\n' + list);
+  return parts.join('\n');
+}
 async function avisPrompt(ph, ia) {
   const name = iaName(ia), v = gValues(S.gestion).etude;
-  const ctx = (await buildContext(ph === 'etude' ? 'etude' : 'phase')).slice(0, 60000);
+  const ctx = ph === 'etude' ? await buildContext('etude') : await phaseContext(ia);
   const P = PHASES.find(p => p.id === ph);
   const fmt = sections => `FORMAT
 Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis ${sections}`;
