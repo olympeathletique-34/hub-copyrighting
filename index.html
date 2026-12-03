@@ -861,7 +861,8 @@ const AUTO = {
       ['Mantra écrit', t('mantra'), 'f:mantra'],
       ['Modifications des contenus listées', t('modifs'), 'f:modifs'],
       [`Toutes les questions ont une réponse (${st.qOpen || 0} en attente)`, !st.qOpen, 'q'],
-      [bilanExists() ? `Bilan relu et tranché (${bilanOpen()} point(s) à valider)` : 'Bilan de l’étude préparé et relu', bilanExists() && !bilanOpen(), 'b']]; },
+      [bilanExists() ? `Bilan relu et tranché (${bilanOpen()} point(s) à valider)` : 'Bilan de l’étude préparé et relu', bilanExists() && !bilanOpen(), 'b'],
+      ['Fiche finale à jour de tes choix', bilanExists() && !ficheFinaleNeeded() && /fiche finale/i.test(((gPhase(S.gestion, 'strategie', false) || {}).intro) || ''), 'b']]; },
   produits: st => [[`Au moins une IA a livré sa version des produits (${(st.avisN || {}).produits || 0})`, ((st.avisN || {}).produits || 0) > 0, 'ia'],
     [`Au moins un produit (${st.produit})`, st.produit > 0, 'board'],
     [`Chaque contenu a sa fiche : type et résumé${st.incomplets.length ? ' (' + st.incomplets.length + ' à compléter)' : ''}`, st.total > 0 && !st.incomplets.length, 'board']],
@@ -905,7 +906,8 @@ const GESTION = {
     ['hooks', 'Hooks', 'Un hook par ligne.', 1, 1],
     ['objections', 'Objections à lever', 'Une ligne par objection : objection → réponse.', 1, 1],
     ['mantra', 'Mantra', '« J’aide [qui] à [résultat], [sans quelle contrainte]. » + 2 variantes.', 0, 1],
-    ['modifs', 'Modifications des contenus', 'Un fichier par ligne : chemin → garder / modifier (quoi, où) / supprimer / créer.', 1, 1]
+    ['modifs', 'Modifications des contenus', 'Un fichier par ligne : chemin → garder / modifier (quoi, où) / supprimer / créer.', 1, 1],
+    ['plustard', 'Plus tard et plans B', 'Ce qui est reporté (« Plus tard » dans le bilan) et les plans de secours. Une idée par ligne.', 1]
   ]
 };
 const gnorm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -2135,6 +2137,42 @@ function bilanBox(ph) {
     ${S.bilan.sections.map(sec).join('')}
   </div>`;
 }
+// Fiche finale : réécrit « Offre et décisions » d'après le bilan tranché et les réponses aux questions.
+function ficheFinaleNeeded() {
+  const ph = gPhase(S.gestion, 'strategie', false);
+  return bilanExists() && bilanItems().some(it => it.statut !== 'a-valider') && !/fiche finale/i.test((ph && ph.intro) || '');
+}
+function ficheFinalePrompt() {
+  const titles = GESTION.strategie.map(f => `« ### ${f[1]} »`).join(', ');
+  return `Projet « ${S.proj} » (dépôt GitHub ${cfg().repo}, branche main). FICHE FINALE de l’étape « Offre et décisions ».
+
+${P_ROLE}
+
+À LIRE DANS LE DÉPÔT, EN ENTIER, AVANT D’ÉCRIRE :
+- ${bPath(S.proj)} : le bilan, avec mes choix sur chaque recommandation et alternative (« Statut : Validé / Plus tard / Refusé » et « Ta réponse : … »). Mes réponses précisent ou corrigent la recommandation : elles priment.
+- ${qPath(S.proj)} : mes réponses aux questions (ce sont des décisions).
+- ${gPath(S.proj)} : la fiche actuelle, issue de la synthèse, écrite avant mes choix.
+Si tu ne peux pas ouvrir l’un de ces fichiers, dis lequel et arrête-toi.
+
+CE QUE JE TE DEMANDE
+Réécris la section « ## Offre et décisions » de ${gPath(S.proj)} pour qu’elle décrive l’offre FINALE, celle qu’on va produire :
+- ce qui est « Validé » est appliqué, avec mes précisions ; ce qui est « Refusé » disparaît ; ce qui est « Plus tard » va dans une rubrique « ### Plus tard et plans B » ;
+- aucune option encore ouverte, aucun « à décider », aucun renvoi « voir les questions » : s’il reste une vraie décision à prendre, ajoute-la à ${qPath(S.proj)} (format du fichier) et écris « à confirmer » à l’endroit concerné ;
+- pas de rubrique « Questions pour toi » dans la fiche ;
+- en français clair : des phrases complètes, chaque terme marketing expliqué entre parenthèses la première fois (order bump, upsell, downsell, lead magnet…), pas de jargon ni de clichés ;
+- garde exactement ces titres : ${titles}. Listes : une ligne « - » par élément ; Objections : « objection → réponse » ; Modifications des contenus : « chemin → action ».
+- Juste sous le titre « ## Offre et décisions », remplace le texte d’introduction par : « > Fiche finale du AAAA-MM-JJ : tient compte du bilan et des réponses aux questions. »
+Ne touche pas à la section « ## Étude de marché ».
+
+${P_STYLE}
+
+OÙ RENDRE TA RÉPONSE
+Écris directement dans le dépôt, sur la branche main (pas de nouvelle branche, pas de pull request : le hub ne lit que main). Un commit « Fiche finale · offre et décisions », poussé sur main. Termine en me confirmant les fichiers poussés.
+Seulement si tu n’as vraiment aucun accès en écriture : dis-le en une phrase, puis donne-moi toute la section dans la conversation, prête à coller (je la colle dans le hub avec « ⤵ Coller la synthèse »).`;
+}
+function ficheFinaleBanner() {
+  return ficheFinaleNeeded() ? `<div class="legacy" style="margin-top:16px">✍️ La fiche « Offre et décisions » date de la synthèse : elle ne tient pas encore compte de tes choix dans le bilan.<span class="sp"></span><button class="btn sm pri" onclick="A.ficheFinale()">🧩 Prompt de la fiche finale</button></div>` : '';
+}
 function refreshBilan() { const b = $('#bbox'); if (b) b.outerHTML = bilanBox(S.pilotPhase || projetOf(S.hub).etape); refreshPilotTop(); }
 
 // ---- boîte « IA » d'une étape : un bloc pliable par IA ----
@@ -2189,7 +2227,7 @@ function pilotBoxes(ph) {
     + avisBox(ph)
     + gestionBox('etude', { keys: ['douleurs', 'echecs', 'desirs', 'conscience', 'arbitrages'], title: 'Synthèse de l’étude de marché', synth: true, extras: true, help: help('Remplie par la synthèse : « 🧩 Prompt de synthèse » dans la boîte des IA, puis « ⤵ Coller la synthèse ». Tu peux aussi corriger à la main.') })
     + bilanBox(ph);
-  else if (ph === 'strategie') h += bilanBox(ph) + gestionBox('strategie', { title: 'Offre et décisions (fiche détaillée)', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude. Corrige à la main ce que tu veux.') }) + avisBox(ph);
+  else if (ph === 'strategie') h += bilanBox(ph) + ficheFinaleBanner() + gestionBox('strategie', { title: 'Offre et décisions (fiche détaillée)', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude. Corrige à la main ce que tu veux.') }) + avisBox(ph);
   else h += avisBox(ph);
   return h;
 }
@@ -2492,6 +2530,11 @@ La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : etude, str
 `;
 
 const A = {
+  async ficheFinale() {
+    const text = ficheFinalePrompt();
+    try { await navigator.clipboard.writeText(text); toast('Prompt de la fiche finale copié : colle-le dans une session Claude Code avec hub-projets'); window.open('https://claude.ai/code', '_blank', 'noopener'); }
+    catch (e) { showText('Prompt de la fiche finale', text); }
+  },
   async bilanPrompt() {
     const text = bilanPrompt();
     try { await navigator.clipboard.writeText(text); toast('Prompt du bilan copié : colle-le dans une session Claude Code avec hub-projets'); window.open('https://claude.ai/code', '_blank', 'noopener'); }
