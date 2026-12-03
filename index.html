@@ -215,6 +215,17 @@ main{flex:1;min-height:0;overflow:auto}
 .ai-b.err{background:var(--red-soft);color:var(--red)}
 .ai-tag{margin-top:8px;font-size:12.5px;color:var(--accent-text);background:var(--accent-soft);border-radius:8px;padding:4px 9px;display:inline-block}
 .rep{margin-top:10px;border-top:1px dashed var(--border);padding-top:8px}
+.bsec{margin-top:14px}
+.bsec h3{font-size:15px;margin:0 0 6px;color:var(--text)}
+.bsec .md{font-size:14px;line-height:1.55}
+.bitem{border:1px solid var(--border);border-left:4px solid var(--orange);border-radius:10px;padding:10px 12px;margin-top:10px}
+.bitem.st-valide{border-left-color:var(--green)}.bitem.st-plus-tard{border-left-color:var(--blue)}.bitem.st-refuse{border-left-color:var(--text3);opacity:.75}
+.bitem .bh{display:flex;gap:8px;align-items:flex-start}
+.bitem .bh b{flex:1;font-size:14.5px}
+.bitem .bst{font-size:12px;color:var(--text3);white-space:nowrap}
+.bitem .bact{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 6px}
+.bitem .bact button{border:1px solid var(--border);background:var(--surface);border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12.5px}
+.bitem .bact button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text);font-weight:600}
 .q{border:1px solid var(--border);border-left:4px solid var(--orange);border-radius:10px;padding:10px 12px;margin-top:10px}
 .q .qh{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap}
 .q .qh b{flex:1;min-width:200px}
@@ -288,7 +299,7 @@ const IGNORE = ['hub.json','produits.json','tunnel.json','README.md','.gitkeep']
 const LOOSE_EXT = ['html','htm','pdf','docx','doc','odt','xlsx','xls','ods','pptx','ppt','epub','mp4','mov','webm','m4v','mp3','wav','m4a','ogg','zip'];
 const HUB_INFO = 'Fiches du hub copywriting (hub-copyrighting.vercel.app). Clé = chemin du fichier dans ce dossier projet. Champs : categorie (tunnel | produit | archive | vide = à affecter), nom, type (produits), role (produits), etape (tunnel), ordre, statut (brouillon | a-revoir | valide), resume, pour_qui, promesse, notes ; clé « projet » : étape en cours, objectif, échéance et tâches du projet (géré par le porteur de projet). Les IA peuvent ajouter ou compléter resume / pour_qui / promesse / type ; elles ne suppriment jamais les notes du porteur de projet. Voir 00-hub/FICHES-HUB.md.';
 
-const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, questions: { head: '', items: [] }, questionsAll: {}, avis: { cadrage: {}, recherche: {} }, avisOpen: {}, avisExtra: [], exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
+const S = { tree: [], projects: [], proj: null, hub: { fichiers: {} }, legacy: {}, files: [], metas: {}, view: 'home', hubs: {}, pilotPhase: null, gestion: parseGestion(''), gestions: {}, gPending: [], gTimer: null, gFlushing: null, carnet: { head: '', notes: [] }, carnets: {}, cPending: [], cTimer: null, cFlushing: null, cf: { statut: 'open', type: '', q: '' }, ctype: 'idee', cedit: null, bilan: { head: '', sections: [] }, questions: { head: '', items: [] }, questionsAll: {}, avis: { cadrage: {}, recherche: {} }, avisOpen: {}, avisExtra: [], exec: null, execOpen: false, aiRunning: false, aiError: null, aiBlocked: false, aiTimer: null, aiTried: {},
   cur: null, curText: null, curBlobUrl: null, mode: 'apercu', mobile: false, dirty: false, ntype: 'changer', nfilter: 'open',
   pending: [], flushTimer: null, flushing: null, showArch: false };
 
@@ -462,7 +473,7 @@ async function openProject(name) {
   const pre = name + '/';
   const blobs = S.tree.filter(e => e.type === 'blob' && e.path.startsWith(pre));
   const has = p => blobs.some(e => e.path === pre + p);
-  await flushGestion(); await flushCarnet(); await QS.flush();
+  await flushGestion(); await flushCarnet(); await QS.flush(); await BS.flush();
   const [hub, lp, lt, gest, carn, execF] = await Promise.all([
     readJson(pre + 'hub.json'),
     has('produits/produits.json') ? readJson(pre + 'produits/produits.json') : null,
@@ -473,6 +484,7 @@ async function openProject(name) {
   ]);
   S.avis = await loadAvis(name); S.avisExtra = [];
   { const q = has(QUESTIONS_FILE) ? await readText(pre + QUESTIONS_FILE).catch(() => null) : null; S.questions = parseQuestions(q && q.text); S.questionsAll[name] = S.questions; }
+  { const b = has(BILAN_FILE) ? await readText(pre + BILAN_FILE).catch(() => null) : null; S.bilan = parseBilan(b && b.text); }
   S.exec = parseExec(execF && execF.text); S.aiError = null; S.aiBlocked = false; clearTimeout(S.aiTimer);
   S.carnet = parseCarnet(carn && carn.text); S.carnets[name] = S.carnet;
   S.gestion = parseGestion(gest && gest.text); S.gestions[name] = S.gestion;
@@ -848,7 +860,8 @@ const AUTO = {
       ['Architecture du tunnel définie (de la pub au remerciement)', t('tunnel'), 'f:tunnel'],
       ['Mantra écrit', t('mantra'), 'f:mantra'],
       ['Modifications des contenus listées', t('modifs'), 'f:modifs'],
-      [`Toutes les questions ont une réponse (${st.qOpen || 0} en attente)`, !st.qOpen, 'q']]; },
+      [`Toutes les questions ont une réponse (${st.qOpen || 0} en attente)`, !st.qOpen, 'q'],
+      [bilanExists() ? `Bilan relu et tranché (${bilanOpen()} point(s) à valider)` : 'Bilan de l’étude préparé et relu', bilanExists() && !bilanOpen(), 'b']]; },
   produits: st => [[`Au moins une IA a livré sa version des produits (${(st.avisN || {}).produits || 0})`, ((st.avisN || {}).produits || 0) > 0, 'ia'],
     [`Au moins un produit (${st.produit})`, st.produit > 0, 'board'],
     [`Chaque contenu a sa fiche : type et résumé${st.incomplets.length ? ' (' + st.incomplets.length + ' à compléter)' : ''}`, st.total > 0 && !st.incomplets.length, 'board']],
@@ -1240,6 +1253,7 @@ async function buildContext(mode = 'carnet') {
   } else parts.push('\n## Contraintes de la marque\n' + P_BRAND);
   if (mode !== 'etude') parts.push('\n## Stratégie du projet (gestion-projet.md)\n' + (gestionText(true) || '(pas encore de synthèse)').slice(0, 40000));
   parts.push('\n## Décisions du porteur de projet (réponses à vos questions)\n' + (qaText() || '(aucune réponse pour l’instant)'));
+  if (mode !== 'etude' && bilanText()) parts.push('\n## Ses choix dans le bilan de l’étude (à respecter)\n' + bilanText());
   if (mode === 'etude') return parts.join('\n');
   const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
   parts.push('\n## Contenus du projet (chemin · catégorie · statut' + (mode === 'carnet' ? ' · résumé' : '') + ')');
@@ -1985,10 +1999,148 @@ function questionsBox() {
   </div>`;
 }
 
+// ---- bilan rédigé pour le porteur de projet : <projet>/bilan.md ----
+// Recommandations et alternatives validées une par une (Je valide / Plus tard / Je refuse + réponse libre).
+const BILAN_FILE = 'bilan.md';
+const bPath = proj => proj + '/' + BILAN_FILE;
+const BST = [['a-valider', 'À valider'], ['valide', 'Validé'], ['plus-tard', 'Plus tard'], ['refuse', 'Refusé']];
+const BST_BTN = [['valide', '✅ Je valide'], ['plus-tard', '⏸ Plus tard'], ['refuse', '✖ Je refuse']];
+function parseBilan(md) {
+  const head = [], sections = []; let sec = null, item = null, fence = false;
+  String(md || '').replace(/\r/g, '').split('\n').forEach(l => {
+    if (isFence(l)) fence = !fence;
+    let m;
+    if (!fence && (m = /^##\s+(.*?)\s*$/.exec(l))) { sec = { titre: m[1], lines: [], items: [] }; sections.push(sec); item = null; return; }
+    if (!fence && sec && (m = /^###\s+(.*?)\s*$/.exec(l))) { item = { titre: m[1], lines: [] }; sec.items.push(item); return; }
+    if (item) item.lines.push(l); else if (sec) sec.lines.push(l); else head.push(l);
+  });
+  sections.forEach(s => {
+    s.texte = s.lines.join('\n').trim(); delete s.lines;
+    s.items.forEach(it => {
+      const body = [], rep = []; let inRep = false;
+      it.lines.forEach(l => {
+        let m;
+        if ((m = /^\s*\**Statut\**\s*:\s*\**(.+?)\**\s*$/i.exec(l))) { it.statut = fromLabel(BST, m[1].replace(/[`*]/g, '').trim(), 'a-valider'); inRep = false; return; }
+        if ((m = /^\s*\**Ta réponse\**\s*:\s*(.*)$/i.exec(l))) { inRep = true; if (m[1].trim()) rep.push(m[1].trim()); return; }
+        (inRep ? rep : body).push(l);
+      });
+      it.texte = body.join('\n').trim(); it.reponse = rep.join('\n').trim(); it.statut = it.statut || 'a-valider';
+      it.id = 'b' + strHash(gnorm(it.titre)); delete it.lines;
+    });
+  });
+  return { head: head.join('\n').trim(), sections };
+}
+function serializeBilan(doc) {
+  return (doc.head ? doc.head + '\n\n' : '') + doc.sections.map(s => `## ${s.titre}\n\n${s.texte ? s.texte + '\n\n' : ''}` +
+    s.items.map(it => `### ${it.titre}\n\n${it.texte ? it.texte + '\n\n' : ''}Statut : ${lblOf(BST, it.statut)}\n${it.reponse ? 'Ta réponse : ' + it.reponse.replace(/\n+/g, ' ') + '\n' : ''}\n`).join('')).join('').replace(/\n+$/, '\n');
+}
+const BS = mdStore('bilan', bPath, parseBilan, (d) => serializeBilan(d), 'bilan');
+const bilanItems = () => ((S.bilan && S.bilan.sections) || []).flatMap(s => s.items.map(it => Object.assign({ section: s.titre }, it)));
+const bilanOpen = () => bilanItems().filter(it => it.statut === 'a-valider').length;
+const bilanExists = () => !!(S.bilan && S.bilan.sections && S.bilan.sections.length);
+// Ce que le porteur de projet a validé ou refusé dans le bilan : transmis aux IA comme décisions.
+function bilanText() {
+  const its = bilanItems().filter(it => it.statut !== 'a-valider'); if (!its.length) return '';
+  const word = { valide: 'VALIDÉ', 'plus-tard': 'PLUS TARD', refuse: 'REFUSÉ' };
+  return its.map(it => `- ${word[it.statut]} — ${it.titre.replace(/^[RA]\d+\s*[·.:-]\s*/, '')}${it.reponse ? ' (précision : ' + it.reponse.replace(/\s+/g, ' ') + ')' : ''}`).join('\n');
+}
+function bilanPrompt() {
+  const ph = 'etude', got = Object.keys(S.avis.etude || {}), gotS = Object.keys(S.avis.strategie || {});
+  const files = got.map(ia => `- ${avisPath(S.proj, 'etude', ia)} (étude de ${iaName(ia)})`).concat(gotS.map(ia => `- ${avisPath(S.proj, 'strategie', ia)} (revue de l’offre de ${iaName(ia)})`)).join('\n');
+  return `Projet « ${S.proj} » (dépôt GitHub ${cfg().repo}, branche main). MODE ANALYSE : BILAN de l’étude de marché, rédigé pour le porteur de projet.
+
+${P_ROLE}
+
+À LIRE DANS LE DÉPÔT, EN ENTIER, AVANT D’ÉCRIRE :
+${files || '- (aucune étude trouvée)'}
+- ${gPath(S.proj)} (fiche du projet issue de la synthèse)
+- ${qPath(S.proj)} (questions et réponses : les réponses sont des décisions)
+- ${bPath(S.proj)} s’il existe : garde les statuts (« Statut : … ») et les réponses (« Ta réponse : … ») déjà donnés pour les éléments qui restent identiques.
+Si tu ne peux pas ouvrir l’un de ces fichiers, dis lequel et arrête-toi.
+
+CE QUE JE TE DEMANDE
+Un bilan clair, en bon français, pour quelqu’un qui n’a pas lu les études et qui doit décider vite. Des phrases complètes, pas de listes de mots-clés, pas de jargon. Si un terme marketing est utile (lead magnet, order bump, upsell, VSL, high ticket…), explique-le entre parenthèses la première fois. Pas de clichés marketing.
+
+FORMAT EXACT (le hub l’affiche et enregistre mes réponses ; garde ces titres et ces lignes « Statut : ») :
+
+# Bilan — ${S.proj}
+
+> Préparé par [ton nom] le AAAA-MM-JJ à partir des études de ${got.map(iaName).join(', ') || '…'}.
+
+## En bref
+
+5 à 8 phrases : à qui on vend, quoi, à quel prix, par quel chemin, et pourquoi ça peut marcher.
+
+## Décisions déjà prises
+
+- Une phrase par décision déjà prise (mes réponses aux questions, ce qui est verrouillé).
+
+## Recommandations
+
+De 6 à 12 actions, de la plus importante à la moins importante. Pour chacune :
+
+### R1 · Titre court et clair
+
+3 à 5 phrases : quoi faire concrètement, pourquoi, quelles IA le recommandent, ce que ça change pour les ventes.
+
+Statut : À valider
+
+## Alternatives
+
+De 3 à 8 pistes intéressantes vues par une seule IA, ou qui contredisent une recommandation. Pour chacune :
+
+### A1 · Titre court
+
+3 ou 4 phrases : l’idée, quelle IA l’a vue, ce qui est pour et ce qui est contre.
+
+Statut : À valider
+
+## Risques à surveiller
+
+- Une phrase par risque, avec ce qui permettrait de l’éviter.
+
+${P_STYLE}
+
+OÙ RENDRE TA RÉPONSE
+Écris ${bPath(S.proj)} directement dans le dépôt, sur la branche main (pas de nouvelle branche, pas de pull request : le hub ne lit que main). Un commit « Bilan · étude de marché », poussé sur main. Termine en me confirmant le fichier poussé.
+Seulement si tu n’as vraiment aucun accès en écriture : dis-le en une phrase, puis donne-moi le fichier complet dans la conversation, prêt à coller (je le colle dans le hub avec « ⤵ Coller le bilan »).`;
+}
+function bilanBox(ph) {
+  const synthDone = !!gValues(S.gestion).etude.douleurs.texte;
+  if (!bilanExists()) {
+    if (ph === 'etude' && !synthDone) return '';
+    return `<div class="box" id="bbox" style="margin-top:16px">
+      <h2>📋 Bilan de l’étude</h2>
+      <div class="but">Un bilan rédigé en français clair : l’essentiel en quelques phrases, les décisions déjà prises, les recommandations et les alternatives vues par les IA. Tu valides chaque point (« Je valide », « Plus tard », « Je refuse ») et tu peux répondre en quelques mots. Tes choix sont transmis aux IA dans tous les prompts suivants.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" onclick="A.bilanPrompt()">📝 Prompt du bilan</button><button class="btn" onclick="A.bilanPaste()">⤵ Coller le bilan</button></div>
+      <div class="help" style="font-size:12px;color:var(--text3);margin-top:8px">« 📝 Prompt du bilan » copie la consigne et ouvre Claude Code : lance-la dans une session avec hub-projets, puis ↻ Synchroniser.</div>
+    </div>`;
+  }
+  const open = bilanOpen(), c = cfg();
+  const sec = s => {
+    const isItems = s.items.length > 0;
+    return `<div class="bsec"><h3>${esc(s.titre)}</h3>${s.texte ? `<div class="md">${mdLite(s.texte)}</div>` : ''}
+      ${isItems ? s.items.map(it => `<div class="bitem st-${it.statut}" data-bid="${esc(it.id)}">
+        <div class="bh"><b>${esc(it.titre)}</b><span class="bst">${esc(lblOf(BST, it.statut))}</span></div>
+        ${it.texte ? `<div class="md">${mdLite(it.texte)}</div>` : ''}
+        <div class="bact">${BST_BTN.map(b => `<button class="${it.statut === b[0] ? 'on' : ''}" onclick="A.bSet(this,'${b[0]}')">${b[1]}</button>`).join('')}</div>
+        <textarea class="inp" rows="1" placeholder="Ta réponse (facultatif) : « je valide mais à 37 € », « on verra après le lancement »…" onchange="A.bReply(this)">${esc(it.reponse)}</textarea>
+      </div>`).join('') : ''}</div>`;
+  };
+  return `<div class="box" id="bbox" style="margin-top:16px">
+    <h2>📋 Bilan de l’étude <span class="nc" style="font-weight:500">${open ? open + ' point(s) à valider' : 'tout est tranché ✓'}</span><span class="sp"></span>
+      <button class="btn sm ghost" onclick="A.bilanPrompt()" title="Refaire le bilan (tes réponses sont gardées)">↻ Refaire</button>
+      <a class="btn sm ghost" href="https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(bPath(S.proj))}" target="_blank" rel="noopener">GitHub ↗</a></h2>
+    ${S.bilan.head ? `<div class="md" style="color:var(--text2);font-size:12.5px">${mdLite(S.bilan.head.replace(/^#\s+.*\n?/, ''))}</div>` : ''}
+    ${S.bilan.sections.map(sec).join('')}
+  </div>`;
+}
+function refreshBilan() { const b = $('#bbox'); if (b) b.outerHTML = bilanBox(S.pilotPhase || projetOf(S.hub).etape); refreshPilotTop(); }
+
 // ---- boîte « IA » d'une étape : un bloc pliable par IA ----
 const IA_BOX = {
   etude: ['Étude de marché par IA', 'Chaque IA réalise l’étude complète (7 étapes, bilan de tes contenus, questions) à partir de tes produits, sans lire les autres.'],
-  strategie: ['Revue de l’offre par IA', 'Chaque IA verrouille l’offre, l’échelle de prix et le tunnel à partir de la synthèse et de tes réponses.'],
+  strategie: ['Contre-expertise de l’offre par IA (facultatif)', 'Si tu veux un deuxième avis avant de produire : chaque IA relit la fiche et tes décisions, et vérifie l’offre (prix de chaque marche, livrables, bonus, garantie) pour repérer les incohérences.'],
   produits: ['Versions des produits par IA', 'Chaque IA écrit sa version des produits modifiés et des bonus (fichiers suffixés par son nom) et un compte rendu.'],
   tunnel: ['Versions du tunnel par IA', 'Chaque IA écrit son tunnel complet : pubs, capture, emails, vente, order bump, upsell, high ticket, remerciement.'],
   relecture: ['Relecture croisée par IA', 'Mode analyse : chaque IA compare toutes les versions, note, corrige et propose les tests A/B.'],
@@ -2035,8 +2187,9 @@ function pilotBoxes(ph) {
   const opt = `<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text2);margin-top:8px"><input type="checkbox" ${herite ? 'checked' : ''} onchange="A.setProjet('contexteHerite',this.checked)"> Donner aussi aux IA l’ancien contexte du projet (README.md, decisions.md, identité) à partir de l’étape 2. L’étude de marché reste toujours en table rase.</label>`;
   if (ph === 'etude') h += gestionBox('etude', { keys: ['niche', 'format', 'prix', 'cible'], title: 'Brief de départ (facultatif)', help: help('Laisse vide pour une analyse ouverte : chaque IA explore plusieurs cibles à partir de tes produits seuls (table rase : ni README, ni anciennes analyses).') + opt })
     + avisBox(ph)
-    + gestionBox('etude', { keys: ['douleurs', 'echecs', 'desirs', 'conscience', 'arbitrages'], title: 'Synthèse de l’étude de marché', synth: true, extras: true, help: help('Remplie par la synthèse : « 🧩 Prompt de synthèse » dans la boîte des IA, puis « ⤵ Coller la synthèse ». Tu peux aussi corriger à la main.') });
-  else if (ph === 'strategie') h += gestionBox('strategie', { title: 'Offre et décisions', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude, puis par celle de la revue de l’offre. Corrige à la main ce que tu veux.') }) + avisBox(ph);
+    + gestionBox('etude', { keys: ['douleurs', 'echecs', 'desirs', 'conscience', 'arbitrages'], title: 'Synthèse de l’étude de marché', synth: true, extras: true, help: help('Remplie par la synthèse : « 🧩 Prompt de synthèse » dans la boîte des IA, puis « ⤵ Coller la synthèse ». Tu peux aussi corriger à la main.') })
+    + bilanBox(ph);
+  else if (ph === 'strategie') h += bilanBox(ph) + gestionBox('strategie', { title: 'Offre et décisions (fiche détaillée)', synth: true, extras: true, help: help('Remplie par la synthèse de l’étude. Corrige à la main ce que tu veux.') }) + avisBox(ph);
   else h += avisBox(ph);
   return h;
 }
@@ -2321,6 +2474,9 @@ La stratégie validée du projet, à lire avant d'écrire quoi que ce soit.
 - « ## Offre et décisions » : Mécanisme unique, Offre irrésistible, Architecture du tunnel, Hooks, Objections à lever, Mantra, Modifications des contenus.
 - Garde exactement les titres « ## » et « ### ». Listes : une ligne « - » par élément. Ne le modifie qu'en mode synthèse, quand le prompt le demande.
 
+## Bilan : \`<projet>/bilan.md\`
+Bilan rédigé de l'étude (En bref, Décisions déjà prises, Recommandations, Alternatives, Risques à surveiller). Chaque recommandation ou alternative porte une ligne « Statut : À valider / Validé / Plus tard / Refusé » et parfois « Ta réponse : … » : ce sont les choix du porteur de projet, à respecter. Ne modifie jamais un statut ni une réponse.
+
 ## Questions au porteur de projet : \`<projet>/questions.md\`
 Une question = un titre « ## », puis une ligne \`À répondre\` · de : [IA] · date · étape : … · id : …, le contexte (options, recommandation), puis « ### Réponse ». Le porteur de projet répond dans le hub. **Ses réponses sont des décisions** : respecte-les. N'ajoute une question que si elle n'existe pas déjà, et ne touche jamais aux autres.
 
@@ -2336,6 +2492,34 @@ La clé \`projet\` de hub.json indique l'étape en cours (\`etape\` : etude, str
 `;
 
 const A = {
+  async bilanPrompt() {
+    const text = bilanPrompt();
+    try { await navigator.clipboard.writeText(text); toast('Prompt du bilan copié : colle-le dans une session Claude Code avec hub-projets'); window.open('https://claude.ai/code', '_blank', 'noopener'); }
+    catch (e) { showText('Prompt du bilan', text); }
+  },
+  bilanPaste() {
+    $('#modal-root').innerHTML = `<div class="ov" onclick="if(event.target===this)A.close()"><div class="modal"><h2>Coller le bilan</h2>
+      <div class="help" style="font-size:12.5px;color:var(--text2);margin-bottom:8px">Colle le fichier complet rendu par l’IA. Il sera enregistré dans <code>${esc(bPath(S.proj))}</code>.</div>
+      <textarea class="inp" id="bl-txt" rows="16" style="font-size:13px"></textarea>
+      <div class="foot"><button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.bilanSave()">Enregistrer le bilan</button></div></div></div>`;
+    $('#bl-txt').focus();
+  },
+  async bilanSave() {
+    const t = $('#bl-txt').value.trim(); if (!/^##\s/m.test(t)) return toast('Ce texte ne ressemble pas au bilan (titres « ## » manquants)', true);
+    try {
+      const cur = await readText(bPath(S.proj)); const sha = await putFile(bPath(S.proj), b64(t + '\n'), cur && cur.sha, 'Hub copywriting · ' + S.proj + ' : bilan de l’étude');
+      treeTouch(bPath(S.proj), sha); S.bilan = parseBilan(t); A.close(); render(); toast('Bilan enregistré');
+    } catch (e) { toast(e.message, true); }
+  },
+  bSet(el, st) {
+    const id = el.closest('[data-bid]').dataset.bid;
+    BS.change(d => d.sections.forEach(s => s.items.forEach(it => { if (it.id === id) it.statut = it.statut === st ? 'a-valider' : st; })));
+    refreshBilan();
+  },
+  bReply(el) {
+    const id = el.closest('[data-bid]').dataset.bid, v = el.value.trim();
+    BS.change(d => d.sections.forEach(s => s.items.forEach(it => { if (it.id === id) it.reponse = v; })));
+  },
   qImport(ph, ia) {
     const a = (S.avis[ph] || {})[ia]; if (!a) return;
     const n = importQuestions(extractQuestions(a.text), iaName(ia), PHASES.find(p => p.id === ph).nom);
@@ -2519,6 +2703,7 @@ const A = {
   home() { if (!confirmLeave()) return; flush(); flushGestion(); flushCarnet(); QS.flush(); S.view = 'home'; S.cur = null; S.dirty = false; render(); },
   openPilot(p) { S.view = 'pilot'; S.pilotPhase = null; if (p === S.proj) { S.cur = null; render(); } else A.pick(p); },
   go(v) {
+    if (v === 'b') { if (S.pilotPhase !== 'strategie' && projetOf(S.hub).etape !== 'strategie') { S.pilotPhase = 'strategie'; render(); } const el = $('#bbox'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     if (v === 'q' || v === 'ia') { const el = $(v === 'q' ? '#qbox' : '#avbox'); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); else toast(v === 'q' ? 'Aucune question pour l’instant' : 'Ouvre l’étape en cours'); return; }
     if (v.startsWith('f:')) {
       const key = v.slice(2), phId = Object.keys(GESTION).find(id => gField(id, key));
@@ -2742,7 +2927,7 @@ function setTheme(t) { document.documentElement.dataset.theme = t; localStorage.
 setTheme(localStorage.getItem(LS_THEME) || 'light');
 $('#btn-theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
 $('#btn-settings').onclick = () => A.settings();
-$('#btn-sync').onclick = async () => { if (!confirmLeave()) return; await flush(); await flushGestion(); await flushCarnet(); await QS.flush(); S.dirty = false; const rel = S.cur && S.cur.rel; reloadAll(rel).then(() => toast('Synchronisé avec GitHub')).catch(e => toast(e.message, true)); };
+$('#btn-sync').onclick = async () => { if (!confirmLeave()) return; await flush(); await flushGestion(); await flushCarnet(); await QS.flush(); await BS.flush(); S.dirty = false; const rel = S.cur && S.cur.rel; reloadAll(rel).then(() => toast('Synchronisé avec GitHub')).catch(e => toast(e.message, true)); };
 $('#proj-sel').onchange = e => { if (e.target.value === '__new') { e.target.value = S.proj || ''; return A.newProject(); } A.pick(e.target.value); };
 document.querySelectorAll('#view-tabs button').forEach(b => b.onclick = () => { if (!confirmLeave()) return; if (b.dataset.v === 'home') return A.home(); S.view = b.dataset.v; S.cur = null; S.dirty = false; render(); });
 window.addEventListener('beforeunload', e => { if (S.dirty || S.pending.length || S.gPending.length || S.cPending.length || QS.pending.length) { flush(); flushGestion(); flushCarnet(); QS.flush(); e.preventDefault(); e.returnValue = ''; } });
