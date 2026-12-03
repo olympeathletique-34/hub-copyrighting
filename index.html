@@ -1604,20 +1604,32 @@ const P_META = (ia, cat) => `<meta name="hub:categorie" content="${cat}"> ${cat 
 
 // Contexte des étapes 2 et suivantes : les IA qui ont le dépôt lisent les fichiers (rien n'est coupé) ;
 // Gemini, sans dépôt, reçoit la fiche en entier dans le prompt.
-async function phaseContext(ia) {
+const GEMINI_MAX = 28000; // la zone de saisie de Gemini coupe vers 32 000 caractères
+const GEMINI_DROP = ['arbitrages', 'conscience', 'echecs', 'desirs', 'douleurs']; // rubriques de l'étude retirées en premier si ça déborde
+function gestionTextSkip(skip) {
+  const v = gValues(S.gestion);
+  return Object.keys(GESTION).map(id => {
+    const P = PHASES.find(p => p.id === id);
+    const secs = GESTION[id].filter(f => v[id][f[0]].texte && !(id === 'etude' && skip.includes(f[0]))).map(f => `### ${f[1]}\n${f[3] ? gItems(v[id][f[0]].texte).map(x => '- ' + x).join('\n') : v[id][f[0]].texte}`);
+    return secs.length ? `## ${P.nom}\n\n${secs.join('\n\n')}` : '';
+  }).filter(Boolean).join('\n\n');
+}
+async function phaseContext(ia, lvl = 0) {
   const pj = projetOf(S.hub), pre = S.proj + '/', has = f => S.tree.some(e => e.path === f), fin = ficheFinaleDone();
   const parts = [`Objectif : ${pj.objectif || '(non renseigné)'}`, `Étape en cours : ${PHASES[phaseIdx(pj.etape)].nom} (${phaseIdx(pj.etape) + 1}/${PHASES.length})${pj.echeance ? ' · échéance ' + pj.echeance : ''}`];
   if (!pj.contexteHerite) parts.push('\nContraintes de la marque :\n' + P_BRAND);
   const items = S.files.map(f => ({ f, i: info(f) })).filter(x => x.i.categorie !== 'archive').sort(byOrder);
   const list = items.map(x => `- ${pre}${x.f.rel} · ${x.i.categorie === 'tunnel' ? 'tunnel, ' + etapeLabel(x.i.etape || '—') : x.i.categorie === 'produit' ? 'produit' + (x.i.type ? ', ' + x.i.type : '') : 'à affecter'} · ${statutLabel(x.i.statut)}${x.i.nom ? ' · « ' + x.i.nom + ' »' : ''}`).join('\n');
   if (NO_REPO.includes(ia)) {
-    parts.push('\n## Fiche du projet (décisions à respecter)\n' + (gestionText(true) || '(pas encore de fiche)'));
+    const skip = GEMINI_DROP.slice(0, lvl), v = gValues(S.gestion).etude;
+    parts.push('\n## Fiche du projet (décisions à respecter)\n' + (gestionTextSkip(skip) || '(pas encore de fiche)'));
+    const cut = skip.filter(k => v[k] && v[k].texte).map(k => (GESTION.etude.find(f => f[0] === k) || [, k])[1]);
+    if (cut.length) parts.push(`\n(Pour tenir dans ta zone de saisie, ces rubriques de l’étude de marché ne sont pas recopiées : ${cut.join(', ')}. La fiche « Offre et décisions » les intègre déjà.)`);
     if (!fin) {
       parts.push('\n## Réponses du porteur de projet (ce sont des décisions)\n' + (qaText() || '(aucune)'));
       if (bilanText()) parts.push('\n## Ses choix dans le bilan (à respecter)\n' + bilanText());
     }
-    parts.push('\n## Contenus du projet\n' + list);
-    return parts.join('\n');
+    return parts.join('\n'); // la liste des produits est déjà dans <mes_produits>
   }
   const read = [`- ${gPath(S.proj)} : la fiche du projet. « ## Offre et décisions »${fin ? ' est la fiche FINALE : elle intègre tous mes choix, c’est elle qui fait foi' : ' : la stratégie'} ; « ## Étude de marché » : la cible, ses douleurs et ses désirs.`];
   if (has(qPath(S.proj))) read.push(`- ${qPath(S.proj)} : ${fin ? 'les questions encore « À répondre » (les autres sont déjà intégrées à la fiche)' : 'mes réponses aux questions : ce sont des décisions'}.`);
@@ -1629,8 +1641,13 @@ async function phaseContext(ia) {
   return parts.join('\n');
 }
 async function avisPrompt(ph, ia) {
+  let t = await avisPromptLvl(ph, ia, 0);
+  if (NO_REPO.includes(ia) && ph !== 'etude') for (let lvl = 1; t.length > GEMINI_MAX && lvl <= GEMINI_DROP.length; lvl++) t = await avisPromptLvl(ph, ia, lvl);
+  return t;
+}
+async function avisPromptLvl(ph, ia, lvl) {
   const name = iaName(ia), v = gValues(S.gestion).etude;
-  const ctx = ph === 'etude' ? await buildContext('etude') : await phaseContext(ia);
+  const ctx = ph === 'etude' ? await buildContext('etude') : await phaseContext(ia, lvl);
   const P = PHASES.find(p => p.id === ph);
   const fmt = sections => `FORMAT
 Markdown. Première ligne : « # Avis de ${name} · ${P.nom} · AAAA-MM-JJ » (date du jour). Puis ${sections}`;
