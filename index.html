@@ -182,6 +182,20 @@ main{flex:1;min-height:0;overflow:auto}
 .ph-head h1{margin:0;font-size:22px;text-transform:capitalize}
 .stepper{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-bottom:18px}
 @media(max-width:900px){.stepper{grid-template-columns:repeat(4,1fr)}}
+.phbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 14px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow)}
+.phbar .nm{font-weight:600}
+@media(max-width:900px){
+  .top{flex-wrap:wrap;padding:8px 10px;gap:8px}
+  #view-tabs{order:10;width:100%;overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch}
+  #view-tabs button{white-space:nowrap;flex-shrink:0}
+  #proj-sel{flex:1;max-width:none!important;min-width:0}
+  #savestate{display:none}
+  .top .lbl{display:none}
+  .top .btn.ghost{padding:6px 8px}
+  .logo{font-size:15px}
+  #proj-sel{min-width:110px}
+  .phbar .btn{width:100%}
+}
 .stp{border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:9px 10px;cursor:pointer;text-align:left;color:var(--text2)}
 .stp .k{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 .stp .t{font-weight:650;color:var(--text);font-size:13.5px;margin:2px 0 6px}
@@ -280,7 +294,7 @@ code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--su
   </div>
   <div class="sp"></div>
   <span id="savestate"></span>
-  <button class="btn ghost" id="btn-sync" title="Relire GitHub">↻ Synchroniser</button>
+  <button class="btn ghost" id="btn-sync" title="Relire GitHub">↻<span class="lbl"> Synchroniser</span></button>
   <button class="btn ghost" id="btn-theme" title="Clair / sombre">☾</button>
   <button class="btn ghost" id="btn-settings" title="Réglages">⚙︎</button>
 </header>
@@ -2514,7 +2528,8 @@ function pilotTop() {
       <label style="font-size:12.5px;color:var(--text2);display:flex;align-items:center;gap:6px">Échéance <input class="inp" type="date" style="width:auto" value="${esc(pj.echeance)}" onchange="A.setProjet('echeance',this.value)"></label>
       <button class="btn sm ghost" title="Repartir de zéro avec la méthode étude de marché" onclick="A.pilotReset()">♻️ Réinitialiser le pilotage</button>
     </div>
-    <div class="stepper">${stepper}</div><!--grid-->
+    <div class="stepper">${stepper}</div>
+    <div class="phbar"><span>Étape ${vk + 1} · <span class="nm">${esc(ph.nom)}</span></span><span class="st ${vk === cur ? 'a-revoir' : s.fait ? 'valide' : 'brouillon'}">${status}</span><span style="font-size:13px;color:var(--text2)">${s.done}/${s.total}</span><span class="sp"></span>${actions}</div><!--grid-->
     <div class="pgrid">
       <div class="box">
         <h2>Étape ${vk + 1} · ${esc(ph.nom)} <span class="st ${vk === cur ? 'a-revoir' : s.fait ? 'valide' : 'brouillon'}">${status}</span><span class="sp"></span><span style="font-size:13px;color:var(--text2);font-weight:500">${s.done}/${s.total}</span></h2>
