@@ -144,6 +144,11 @@ main{flex:1;min-height:0;overflow:auto}
 .vpane:first-child{border-left:0}
 .vpane .vh{display:flex;gap:6px;align-items:center;padding:8px 12px;background:var(--surface2);flex-wrap:wrap;border-bottom:1px solid var(--border)}
 .vpane .vbody{flex:1;display:flex;min-height:0}
+.vnotes{display:none;max-height:46%;overflow:auto;padding:10px 12px;background:var(--surface);border-bottom:1px solid var(--border)}
+.vnotes.open{display:block}
+.vnotes .ntypes{margin-bottom:8px}
+.vnotes .note{margin-top:8px}
+.note .pt{font-size:12px;font-weight:600;color:var(--text2);margin:2px 0}
 .vpane iframe{flex:1;border:0;background:#fff;width:100%}
 .vpane pre{flex:1;overflow:auto;margin:0;padding:16px 18px;white-space:pre-wrap;background:var(--surface);font:13.5px/1.55 ui-sans-serif,system-ui,sans-serif}
 .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
@@ -710,7 +715,7 @@ function renderVersions() {
   const gs = versionGroups();
   const card = g => `<div class="vcard" data-k="${esc(g.key)}" onclick="A.vOpen(this.dataset.k)">
     <div class="vt"><span>${g.kind === 'tunnel' ? '🧭' : '📦'}</span><span style="flex:1">${esc(g.label)}</span></div>
-    <div class="vias">${g.items.map(x => `<span class="chip${x.archived ? ' off' : ''}" title="${esc(x.f.rel)}">${x.ia === 'original' ? '📄' : iaIcon(x.ia)} ${esc(vLabel(x.ia))}</span>`).join('')}${g.missing.map(n => `<span class="chip off" title="Pas encore de version de ${esc(n)}">${esc(n)} …</span>`).join('')}</div>
+    <div class="vias">${g.items.map(x => `<span class="chip${x.archived ? ' off' : ''}" title="${esc(x.f.rel)}">${x.ia === 'original' ? '📄' : iaIcon(x.ia)} ${esc(vLabel(x.ia))}${vOpenNotes(x) ? ' · 💬' + vOpenNotes(x) : ''}</span>`).join('')}${g.missing.map(n => `<span class="chip off" title="Pas encore de version de ${esc(n)}">${esc(n)} …</span>`).join('')}</div>
     ${g.kept ? `<div class="vok">✅ Retenue : ${esc(vLabel(g.kept.ia))}</div>` : `<div class="vwait">À départager (${g.items.length} versions)</div>`}</div>`;
   const sec = (kind, title) => { const l = gs.filter(g => g.kind === kind); return l.length ? `<h2 style="margin:22px 0 10px">${title}</h2><div class="vgrid">${l.map(card).join('')}</div>` : ''; };
   $('#main').innerHTML = `<div class="wrap" style="max-width:1200px">
@@ -727,6 +732,24 @@ async function vPaneBody(el, x) {
     else el.innerHTML = `<div class="pv-msg" style="flex:1">Aperçu non disponible ici : utilise ✏️ Ouvrir.</div>`;
   } catch (e) { el.innerHTML = `<div class="pv-msg" style="flex:1">${esc(e.message)}</div>`; }
 }
+const vOpenNotes = x => (info(x.f).notes || []).filter(n => !n.fait).length;
+function vNotesHtml(x, p) {
+  const ns = (info(x.f).notes || []).slice().sort((a, b) => (a.fait ? 1 : 0) - (b.fait ? 1 : 0) || String(b.date).localeCompare(String(a.date)));
+  const t = (S.vntype || {})[p] || 'changer';
+  return `<div class="ntypes">${Object.keys(NT).map(k => `<button class="${k}${t === k ? ' on ' + k : ''}" onclick="A.vNType(${p},'${k}')">${NT[k][0]} ${NT[k][1]}</button>`).join('')}</div>
+    <input class="inp" id="vn-pt-${p}" placeholder="Partie concernée (facultatif) : titre, garantie, chapitre 3, e-mail J2…" style="margin-bottom:6px">
+    <textarea class="inp" id="vn-tx-${p}" rows="2" placeholder="Ta remarque sur la version ${esc(vLabel(x.ia))}${t === 'ab' ? ' (ce qu’on hésite à trancher)' : ''}"></textarea>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="btn sm pri" onclick="A.vNoteAdd(${p})">Ajouter la remarque</button><span style="font-size:12px;color:var(--text3)">Enregistrée dans GitHub, reprise dans les briefs IA.</span></div>
+    ${ns.length ? ns.map(n => noteHtml(n, x.f, true)).join('') : ''}`;
+}
+function vRefreshNotes() {
+  const st = S.vcmp; if (!st) return; const g = versionGroups().find(x => x.key === st.key); if (!g) return;
+  st.panes.forEach((k, p) => {
+    const box = document.querySelector(`.vnotes[data-vnp="${p}"]`), btn = document.querySelector(`[data-vn="${p}"]`), x = g.items[k];
+    if (box) box.innerHTML = vNotesHtml(x, p);
+    if (btn) btn.textContent = '💬 Remarques' + (vOpenNotes(x) ? ' (' + vOpenNotes(x) + ')' : '');
+  });
+}
 function vRenderOverlay() {
   const st = S.vcmp, g = versionGroups().find(x => x.key === st.key);
   let ov = document.querySelector('.tour.vcmp');
@@ -738,7 +761,9 @@ function vRenderOverlay() {
       <select class="inp" style="width:auto" onchange="A.vPick(${p}, +this.value)">${g.items.map((y, j) => `<option value="${j}" ${j === k ? 'selected' : ''}>${esc(vLabel(y.ia))}${y.archived ? ' (archivée)' : ''}${g.kept === y ? ' ✅' : ''}</option>`).join('')}</select>
       <span style="font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:60px" title="${esc(x.f.rel)}">${esc(x.f.rel)}</span>
       ${kept ? '<span class="chip" style="background:var(--green-soft,#dcfce7);color:var(--green,#15803d)">✅ Retenue</span>' : `<button class="btn sm pri" onclick="A.vKeep(${k})">✅ Retenir</button>`}
+      <button class="btn sm" data-vn="${p}" onclick="A.vNotes(${p})">💬 Remarques${vOpenNotes(x) ? ' (' + vOpenNotes(x) + ')' : ''}</button>
       <button class="btn sm" onclick="A.vEdit(${k})">✏️ ${x.f.kind === 'html' ? 'Modifier' : 'Ouvrir'}</button></div>
+      <div class="vnotes${st.notes && st.notes.includes(p) ? ' open' : ''}" data-vnp="${p}">${vNotesHtml(x, p)}</div>
       <div class="vbody" data-p="${p}"></div></div>`; };
   ov.innerHTML = `<div class="tb"><b>${g.kind === 'tunnel' ? '🧭' : '📦'} ${esc(g.label)}</b><span style="color:var(--text2)">${g.items.length} versions${g.missing.length ? ' · en attente : ' + esc(g.missing.join(', ')) : ''}</span><span class="sp"></span>
     <button class="btn" onclick="A.vSplit()">${st.panes.length > 1 ? '▭ Une seule' : '◫ Côte à côte'}</button><button class="btn ghost" onclick="A.vClose()">✕ Fermer</button></div>
@@ -764,12 +789,13 @@ function renderAllNotes() {
   </div>`;
 }
 
-function noteHtml(n, f) {
+function noteHtml(n, f, noFile) {
   const t = NT[n.type] || NT.idee;
   return `<div class="note ${esc(n.type)}${n.fait ? ' fait' : ''}" data-rel="${esc(f.rel)}" data-id="${esc(n.id)}">
     <div class="nh"><b>${t[0]} ${t[1]}</b><span>${esc(n.date || '')}${n.auteur && n.auteur !== 'moi' ? ' · ' + esc(n.auteur) : ''}</span>
       <span class="na"><button class="mini" title="${n.fait ? 'Rouvrir' : 'Marquer comme traité'}" onclick="A.noteDone(this)">${n.fait ? '↺' : '✓'}</button><button class="mini" title="Supprimer" onclick="A.noteDel(this)">🗑</button></span></div>
-    ${S.cur ? '' : `<div class="fl" onclick="A.open(this)">${esc(info(f).nom)}</div>`}
+    ${S.cur || noFile ? '' : `<div class="fl" onclick="A.open(this)">${esc(info(f).nom)}</div>`}
+    ${n.partie ? `<div class="pt">📍 ${esc(n.partie)}</div>` : ''}
     ${n.extrait ? `<div class="ex">« ${esc(n.extrait)} »</div>` : ''}
     ${n.texte ? `<div class="tx">${esc(n.texte)}</div>` : ''}
     ${n.proposition ? `<div class="pr">${esc(n.proposition)}</div>` : ''}
@@ -2625,7 +2651,7 @@ function buildBrief(list) {
     Object.keys(NT).forEach(k => {
       const ns = open.filter(n => n.type === k); if (!ns.length) return;
       lines.push(`${NT[k][0]} ${NT[k][1]} :`);
-      ns.forEach(n => lines.push('- ' + (n.extrait ? '« ' + n.extrait.replace(/\s+/g, ' ').slice(0, 300) + ' » → ' : '') + (n.texte || '').replace(/\s+/g, ' ') + (n.proposition ? ' | Proposition : ' + n.proposition.replace(/\s+/g, ' ') : '')));
+      ns.forEach(n => lines.push('- ' + (n.partie ? '[' + n.partie.replace(/\s+/g, ' ') + '] ' : '') + (n.extrait ? '« ' + n.extrait.replace(/\s+/g, ' ').slice(0, 300) + ' » → ' : '') + (n.texte || '').replace(/\s+/g, ' ') + (n.proposition ? ' | Proposition : ' + n.proposition.replace(/\s+/g, ' ') : '')));
     });
     lines.push('');
   });
@@ -2684,7 +2710,7 @@ Chaque entrée de hub.json peut contenir \`notes\` : ses retours sur le fichier.
 - \`changer\` ✏️ : à réécrire (avec parfois une \`proposition\`).
 - \`ab\` 🧪 : pas tranché, à tester en A/B (avec parfois une variante B dans \`proposition\`).
 - \`idee\` 💡 : idée ou question.
-- \`extrait\` : le passage concerné ; \`fait: true\` : déjà traité.
+- \`extrait\` : le passage concerné ; \`partie\` : la partie du contenu visée (titre, garantie, chapitre…) ; \`fait: true\` : déjà traité.
 
 Avant de réécrire un fichier, une IA lit ses notes non traitées. Elle ne modifie ni ne supprime jamais les notes, le statut ou l'ordre : seul le porteur de projet les gère, depuis le hub.
 
@@ -3012,6 +3038,18 @@ const A = {
     vRenderOverlay();
   },
   vPick(p, k) { S.vcmp.panes[p] = k; vRenderOverlay(); },
+  vNotes(p) { const st = S.vcmp; st.notes = st.notes || []; const i = st.notes.indexOf(p); i >= 0 ? st.notes.splice(i, 1) : st.notes.push(p);
+    const box = document.querySelector(`.vnotes[data-vnp="${p}"]`); if (box) { box.classList.toggle('open', i < 0); if (i < 0) { const t = box.querySelector('textarea'); if (t) t.focus(); } } },
+  vNType(p, k) { S.vntype = S.vntype || {}; S.vntype[p] = k; const pt = $('#vn-pt-' + p).value, tx = $('#vn-tx-' + p).value; vRefreshNotes(); $('#vn-pt-' + p).value = pt; $('#vn-tx-' + p).value = tx; },
+  vNoteAdd(p) {
+    const g = versionGroups().find(x => x.key === S.vcmp.key), x = g && g.items[S.vcmp.panes[p]]; if (!x) return;
+    const pt = $('#vn-pt-' + p).value.trim(), tx = $('#vn-tx-' + p).value.trim();
+    if (!tx) return toast('Écris ta remarque', true);
+    const n = { id: uid(), date: today(), auteur: 'moi', type: (S.vntype || {})[p] || 'changer', texte: tx };
+    if (pt) n.partie = pt;
+    change(d => { const e = entry(d, x.f.rel); (e.notes = e.notes || []).push({ ...n }); });
+    vRefreshNotes(); toast(`✓ Remarque ajoutée à la version ${vLabel(x.ia)}`);
+  },
   vSplit() { const st = S.vcmp, g = versionGroups().find(x => x.key === st.key); st.panes = st.panes.length > 1 ? [st.panes[0]] : [st.panes[0], (st.panes[0] + 1) % g.items.length]; vRenderOverlay(); },
   vClose() { const ov = document.querySelector('.tour.vcmp'); if (ov) ov.remove(); S.vcmp = null; render(); },
   vKeep(k) {
@@ -3058,19 +3096,20 @@ const A = {
     const n = { id: uid(), date: today(), auteur: 'moi', type: S.ntype, extrait: ex, texte: tx };
     if (pr) n.proposition = pr;
     const rel = S.cur.rel;
-    change(d => { const e = entry(d, rel); (e.notes = e.notes || []).push(n); });
+    change(d => { const e = entry(d, rel); (e.notes = e.notes || []).push({ ...n }); });
     renderSide(); renderHead();
   },
   noteDone(el) {
     const rel = relOf(el), id = el.closest('[data-id]').dataset.id;
-    change(d => { const n = ((d.fichiers[rel] || {}).notes || []).find(x => x.id === id); if (n) { if (n.fait) delete n.fait; else n.fait = true; } });
-    S.cur ? renderSide() : render();
+    const cur = ((S.hub.fichiers[rel] || {}).notes || []).find(x => x.id === id), want = !(cur && cur.fait); // état visé, pas une bascule : le rejeu reste juste
+    change(d => { const n = ((d.fichiers[rel] || {}).notes || []).find(x => x.id === id); if (n) { if (want) n.fait = true; else delete n.fait; } });
+    S.cur ? renderSide() : (render(), vRefreshNotes());
   },
   noteDel(el) {
     if (!confirm('Supprimer cette note ?')) return;
     const rel = relOf(el), id = el.closest('[data-id]').dataset.id;
     change(d => { const e = d.fichiers[rel]; if (e && e.notes) e.notes = e.notes.filter(x => x.id !== id); });
-    S.cur ? renderSide() : render();
+    S.cur ? renderSide() : (render(), vRefreshNotes());
   },
   nfilter(v) { S.nfilter = v; render(); },
   mode(m) {
