@@ -762,6 +762,7 @@ function vRenderOverlay() {
       <span style="font-size:12px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:60px" title="${esc(x.f.rel)}">${esc(x.f.rel)}</span>
       ${kept ? '<span class="chip" style="background:var(--green-soft,#dcfce7);color:var(--green,#15803d)">✅ Retenue</span>' : `<button class="btn sm pri" onclick="A.vKeep(${k})">✅ Retenir</button>`}
       <button class="btn sm" data-vn="${p}" onclick="A.vNotes(${p})">💬 Remarques${vOpenNotes(x) ? ' (' + vOpenNotes(x) + ')' : ''}</button>
+      ${canShare(x.f) ? `<button class="btn sm" onclick="A.vShare(${k})">🔗 ${shareOf(x.f) ? 'Partagé' : 'Partager'}</button>` : ''}
       <button class="btn sm" onclick="A.vEdit(${k})">✏️ ${x.f.kind === 'html' ? 'Modifier' : 'Ouvrir'}</button></div>
       <div class="vnotes${st.notes && st.notes.includes(p) ? ' open' : ''}" data-vnp="${p}">${vNotesHtml(x, p)}</div>
       <div class="vbody" data-p="${p}"></div></div>`; };
@@ -821,6 +822,7 @@ function renderHead() {
     <span class="st ${esc(i.statut)}">${esc(statutLabel(i.statut))}</span>
     <span class="sp"></span>
     <button class="btn" onclick="A.brief()">📋 Brief IA</button>
+    ${canShare(f) ? `<button class="btn" onclick="A.share()">🔗 ${shareOf(f) ? (shareStale(f) ? 'Partagé (à mettre à jour)' : 'Partagé') : 'Partager'}</button>` : ''}
     <a class="btn ghost" href="https://github.com/${esc(c.repo)}/blob/${encodeURIComponent(c.branch)}/${enc(f.full)}" target="_blank" rel="noopener">GitHub ↗</a>
     <button class="btn ghost" onclick="A.download()">⬇︎</button>
     <button class="btn ghost danger" title="Supprimer le fichier" onclick="A.del()">🗑</button>`;
@@ -903,6 +905,55 @@ async function loadPreview() {
 
 // Aperçu : scripts actifs mais isolés (pas d'accès au token). Le stockage local est simulé.
 const STORAGE_SHIM = '<script>(function(){function M(){var d={};return{getItem:function(k){return k in d?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}["localStorage","sessionStorage"].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:M(),configurable:true})}catch(e2){}}})})();<\/script>';
+/* ------------------- partage par lien secret ------------------- */
+// Le site de partage ne sert que le dossier _partage/ du dépôt. Partager = y copier le contenu sous un nom impossible à deviner.
+const SHARE_URL = 'https://partages-oa.vercel.app/', SHARE_DIR = '_partage/';
+const shareOf = f => (S.hub.fichiers[f.rel] || {}).partage || null;
+const shareLink = p => SHARE_URL + p.id;
+const shareStale = f => { const p = shareOf(f); return !!p && p.sha !== f.sha; };
+const canShare = f => f.kind === 'html' || (f.kind === 'text' && /^(md|txt)$/i.test(f.ext || ''));
+function shareId() { return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); }
+function shareMd(src) {
+  const inl = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  const out = []; let ul = false, par = [];
+  const flushP = () => { if (par.length) { out.push('<p>' + par.join('<br>') + '</p>'); par = []; } }, endUl = () => { if (ul) { out.push('</ul>'); ul = false; } };
+  src.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/<!--[\s\S]*?-->/g, '').split('\n').forEach(l => {
+    const h = /^(#{1,6})\s+(.*)$/.exec(l), li = /^\s*[-*]\s+(.*)$/.exec(l);
+    if (h) { flushP(); endUl(); out.push(`<h${h[1].length}>${inl(h[2])}</h${h[1].length}>`); }
+    else if (li) { flushP(); if (!ul) { out.push('<ul>'); ul = true; } out.push('<li>' + inl(li[1]) + '</li>'); }
+    else if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { flushP(); endUl(); out.push('<hr>'); }
+    else if (!l.trim()) { flushP(); endUl(); }
+    else { endUl(); par.push(inl(l)); }
+  });
+  flushP(); endUl(); return out.join('\n');
+}
+function shareDoc(f, src) {
+  const robots = '<meta name="robots" content="noindex,nofollow">';
+  if (f.kind !== 'html') return `<!DOCTYPE html>\n<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${robots}<title>${esc(info(f).nom)}</title>
+<style>body{font:17px/1.65 system-ui,sans-serif;max-width:720px;margin:0 auto;padding:32px 20px;color:#1c1c1c;background:#fff;overflow-wrap:anywhere}h1,h2,h3{line-height:1.25;margin-top:1.6em}</style></head><body>\n${shareMd(src)}\n</body></html>\n`;
+  // les balises hub:* (auteur, résumé interne…) ne sortent pas du dépôt
+  const clean = src.replace(/<meta\s+[^>]*name=["']hub:[^>]*>\s*/gi, '');
+  return /<head[^>]*>/i.test(clean) ? clean.replace(/<head[^>]*>/i, m => m + robots) : robots + clean;
+}
+// Fichiers du projet appelés par la page (audio, autre page du tunnel) : ils ne sont pas copiés avec elle.
+function shareMissing(f, src) {
+  if (f.kind !== 'html') return [];
+  const d = new DOMParser().parseFromString(src, 'text/html');
+  return [...new Set([...d.querySelectorAll('[src],[href]')].map(e => e.getAttribute('src') || e.getAttribute('href') || '').filter(u => u && !/^(#|[a-z][a-z0-9+.-]*:|\/\/)/i.test(u)))];
+}
+function shareModal(f) {
+  const p = shareOf(f), i = info(f), rel = esc(f.rel);
+  const body = !p ? `<p>Crée un lien secret vers <b>${esc(i.nom)}</b>. Toute personne qui l’a peut lire ce contenu, sans compte, et transmettre le lien. Tes notes, tes autres fichiers et le hub restent privés.</p>
+      <p class="help">La page partagée est une copie : tes modifications suivantes n’y apparaissent que si tu cliques sur « Mettre à jour ».</p>`
+    : `<input class="inp" id="sh-url" readonly value="${esc(shareLink(p))}" onclick="this.select()">
+      <p class="help">Partagé depuis le ${esc(p.date)}. ${shareStale(f) ? '<b style="color:var(--orange)">Le contenu a changé depuis : le lien montre encore l’ancienne version.</b>' : 'Le lien montre la version actuelle.'} Un changement met environ une minute à apparaître en ligne.</p>
+      ${p.manque && p.manque.length ? `<p class="help">⚠️ Cette page appelle d’autres fichiers qui ne sont pas partagés avec elle et ne marcheront pas : ${p.manque.map(esc).join(', ')}.</p>` : ''}`;
+  $('#modal-root').innerHTML = `<div class="ov" style="z-index:1000" onclick="if(event.target===this)A.close()"><div class="modal" data-rel="${rel}"><h2>🔗 Partager par lien</h2>${body}
+    <div class="foot">${p ? `<button class="btn ghost danger" onclick="A.shareStop(this)">Couper le lien</button><span class="sp"></span>${shareStale(f) ? '<button class="btn" onclick="A.sharePut(this)">Mettre à jour</button>' : ''}<a class="btn" href="${esc(shareLink(p))}" target="_blank" rel="noopener">Ouvrir ↗</a><button class="btn pri" onclick="A.shareCopy()">Copier le lien</button>`
+      : '<button class="btn" onclick="A.close()">Annuler</button><button class="btn pri" onclick="A.sharePut(this)">Créer le lien</button>'}</div></div></div>`;
+}
+function shareRefresh() { if (S.vcmp && document.querySelector('.tour.vcmp')) vRenderOverlay(); else if (S.cur) renderHead(); else render(); }
+
 function previewDoc(html) {
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + STORAGE_SHIM) : STORAGE_SHIM + html;
 }
@@ -3154,9 +3205,33 @@ const A = {
     const f = S.cur;
     if (!confirm('Supprimer « ' + f.name + ' » du dépôt GitHub, avec sa fiche et ses notes ?\n(Récupérable dans l’historique GitHub.)')) return;
     try {
-      await commitWithHub([{ path: f.full, del: true }], d => { delete d.fichiers[f.rel]; }, 'Hub copywriting · ' + S.proj + ' : suppression de ' + f.name);
+      await commitWithHub([{ path: f.full, del: true }, ...(shareOf(f) ? [{ path: SHARE_DIR + shareOf(f).id + '.html', del: true }] : [])], d => { delete d.fichiers[f.rel]; }, 'Hub copywriting · ' + S.proj + ' : suppression de ' + f.name);
       S.cur = null; S.dirty = false; toast('Fichier supprimé'); await reloadAll();
     } catch (e) { toast(e.message, true); }
+  },
+  share() { if (S.dirty) return toast('Enregistre d’abord tes modifications', true); shareModal(S.cur); },
+  vShare(k) { const g = versionGroups().find(x => x.key === S.vcmp.key), x = g && g.items[k]; if (x) shareModal(x.f); },
+  shareCopy() { const i = $('#sh-url'); i.select(); navigator.clipboard.writeText(i.value).then(() => toast('Lien copié'), () => toast('Copie impossible : le lien est sélectionné, copie-le à la main', true)); },
+  async sharePut(el) {
+    const rel = relOf(el), f = S.files.find(x => x.rel === rel); if (!f) return;
+    el.disabled = true; el.textContent = 'Mise en ligne…';
+    try {
+      const old = shareOf(f), src = await readBlobText(f.sha), id = old ? old.id : shareId();
+      const part = { id, date: old ? old.date : today(), sha: f.sha }, miss = shareMissing(f, src); if (miss.length) part.manque = miss;
+      await commitWithHub([{ path: SHARE_DIR + id + '.html', content: shareDoc(f, src) }], d => { entry(d, rel).partage = { ...part }; }, 'Hub copywriting · ' + S.proj + ' : partage de ' + f.name);
+      entry(S.hub, rel).partage = part;
+      shareModal(f); shareRefresh(); toast(old ? 'Lien mis à jour : visible dans environ une minute' : 'Lien créé : actif dans environ une minute');
+    } catch (e) { toast(e.message, true); shareModal(f); }
+  },
+  async shareStop(el) {
+    const rel = relOf(el), f = S.files.find(x => x.rel === rel), p = f && shareOf(f); if (!p) return;
+    if (!confirm('Couper ce lien ? Il ne marchera plus pour personne. Un nouveau partage créera un autre lien.')) return;
+    el.disabled = true;
+    try {
+      await commitWithHub([{ path: SHARE_DIR + p.id + '.html', del: true }], d => { delete entry(d, rel).partage; }, 'Hub copywriting · ' + S.proj + ' : fin du partage de ' + f.name);
+      delete entry(S.hub, rel).partage;
+      A.close(); shareRefresh(); toast('Lien coupé : inactif dans environ une minute');
+    } catch (e) { toast(e.message, true); el.disabled = false; }
   },
   brief() { showText('Brief pour une IA', buildBrief([{ f: S.cur, i: info(S.cur) }])); },
   briefProject() {

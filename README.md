@@ -18,6 +18,9 @@ Outil de gestion des contenus de copywriting : https://hub-copyrighting.vercel.a
 ## Versions des IA
 Aux étapes Produits et Tunnel, chaque IA écrit sa propre version dans le dépôt (`produits/<nom>-<ia>.html`, `marketing/tunnels/<étape>-<ia>.html`). L'onglet **Versions** regroupe, pour chaque produit et chaque page du tunnel, l'original et la version de chaque IA. On les compare côte à côte, on **retient** la meilleure (statut « Validé ») : les autres passent en archive, rien n'est supprimé, et on peut changer d'avis. La version retenue devient le contenu de référence (onglet Contenus, prompts suivants) et se modifie dans l'éditeur du hub.
 
+## Partager un contenu par lien
+Bouton **🔗 Partager** (onglet Versions et fiche d'un contenu, pages HTML et textes). Le hub copie le contenu dans `_partage/<identifiant secret>.html` du dépôt hub-projets ; le projet Vercel `partages-oa` ne sert que ce dossier (https://partages-oa.vercel.app). Lecture seule, sans compte, non indexé. C'est une copie : « Mettre à jour » la rafraîchit, « Couper le lien » la supprime. Le suivi est dans `hub.json` (champ `partage` de la fiche).
+
 ## Où sont les infos
 `<projet>/hub.json` : la clé `projet` (étape en cours, objectif, échéance, tâches) et une entrée par fichier (clé = chemin depuis le dossier projet). Les IA fournissent les infos de base d'une page HTML avec des balises `<meta name="hub:…">` : voir `00-hub/FICHES-HUB.md` dans hub-projets (installable depuis ⚙︎ Réglages). Les anciens `produits.json` et `tunnel.json` sont repris comme valeurs par défaut.
 
